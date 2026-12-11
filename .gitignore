@@ -1,0 +1,24 @@
+# Secrets & environment
+.env
+*.env
+!.env.example
+
+# Generated host-specific configs
+generated/
+
+# Python & test artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Runtime logs, databases, and generated audio
+*.db
+*.log
+*.wav
+*.s16
+
+# OS / editor noise
+.DS_Store
+*.swp
+*~

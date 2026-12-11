@@ -1,0 +1,104 @@
+# NWR-Pi configuration — fill in the values marked FILL IN, then run:
+#   ./generate-config.py
+# Everything in this kit (Asterisk dialplan, MusicOnHold, IAX2 trunk,
+# RTLSDR-Airband config, SAME decoder, and mailer) reads from this file.
+# Do NOT put SMTP passwords here — put those in .env (see .env.example).
+
+# Your MeshPhone PBX's 3-digit office code (first 3 digits of your
+# 7-digit MeshPhone numbers). FILL IN.
+office_code: "XXX"
+
+# Deployment shape:
+#   "separate"  = dedicated NWR Pi trunked to your MeshPhone PBX over IAX2 (recommended)
+#   "colocated" = RTL-SDR plugged straight into the PBX
+deployment: separate
+
+# IAX2 trunk settings (used when deployment: separate).
+# Both sides are generated into generated/iax_nwr_pbx.conf and generated/iax_nwr_pi.conf.
+nwr_pi_host: "nwr-pi.local.mesh"
+nwr_pi_callsign: "NWR-PI"
+pbx_host: "pbx.local.mesh"
+pbx_callsign: "MY-PBX"
+iax_secret: "CHANGE-ME"
+
+# Seven free 4-digit extensions, one per NWR channel, in the block you
+# use for local utilities (speaking clock, echo test, etc.).
+# Dialed locally as 4 digits; from any other MeshPhone PBX as <office_code><extension>.
+# FILL IN — verify they are unused on your PBX first.
+extensions:
+  "162.400": "XXXX"
+  "162.425": "XXXX"
+  "162.450": "XXXX"
+  "162.475": "XXXX"
+  "162.500": "XXXX"
+  "162.525": "XXXX"
+  "162.550": "XXXX"
+
+# Optional IVR front door: one 4-digit extension ("press 1 for 162.400 ... 7 for 162.550").
+# Leave blank ("") to skip generating the IVR.
+# After setting this, run: sudo -u nwr python3 /opt/nwr/feeder/build-ivr-prompt.py
+# to generate the spoken voice menu at <data_dir>/sounds/nwr-ivr.wav.
+ivr_extension: ""
+
+# Optional human-readable transmitter names spoken by the IVR prompt.
+channel_labels:
+  "162.425": "Middleville"
+  "162.450": "Cooperstown"
+  "162.550": "Syracuse"
+
+# SDR settings for RTLSDR-Airband (multichannel NFM) and rtl_fm MVP.
+# center_freq_mhz is offset 12.5 kHz off 162.475 so no NWR channel sits on the DC bin.
+# sample_rate_msps: 2.56 is RTLSDR-Airband's native power-of-two RTL-SDR rate.
+# squelch_threshold: -120 dBFS disables squelch for continuous 24/7 NWR broadcasts.
+sdr:
+  device_index: 0
+  center_freq_mhz: 162.4875
+  sample_rate_msps: 2.56
+  gain: 40.0
+  ppm: 0
+  squelch_threshold: -120
+
+# Internal localhost UDP audio bus (replaces raw POSIX FIFOs so capture,
+# Asterisk, and SAME decoding can restart independently without deadlocks).
+# RTLSDR-Airband udp_stream outputs 16 kHz mono 32-bit float (f32le) in NFM mode.
+audio:
+  udp_host: "127.0.0.1"
+  moh_base_port: 16400     # 16400..16406 (one per channel -> Asterisk MusicOnHold)
+  same_base_port: 17400    # 17400..17406 (one per channel -> multimon-ng EAS)
+  udp_sample_rate: 16000
+  udp_format: "f32le"
+
+# MVP channel — bench-test this channel first.
+# For Little Falls / Herkimer County this is Middleville WXM-45 on 162.425 MHz
+# (Albany WXL-34 on 162.550 MHz has been out of service since 23 June 2026).
+mvp_frequency: "162.425"
+
+# Channels to run SAME decoding (sox + multimon-ng) on.
+# Empty [] = all 7 channels. On a Pi 4 you can optionally list only audible
+# channels (e.g. ["162.425", "162.450", "162.550"]) to save CPU/heat.
+same_frequencies: []
+
+# SAME alert filter: 6-digit FIPS codes (PSSCCC) to email about.
+# Using leading "0" (whole county) automatically matches partial-county subdivisions (1..9).
+# Nationwide alerts (000000) always match.
+# Event types: empty [] = all events; or restrict e.g. ["TOR", "SVR", "FFW", "WSW", "RWT"].
+counties:
+  - "036043"   # Herkimer County, NY
+events: []
+notify_on_expiry: true
+
+# Optional human-readable names for alert emails (5-digit SSCCC -> label).
+county_names:
+  "36043": "Herkimer County, NY"
+  "36065": "Oneida County, NY"
+  "36057": "Montgomery County, NY"
+  "36035": "Fulton County, NY"
+  "36077": "Otsego County, NY"
+  "36041": "Hamilton County, NY"
+  "36049": "Lewis County, NY"
+  "36053": "Madison County, NY"
+  "36095": "Schoharie County, NY"
+
+# Runtime directories on the Pi.
+data_dir: "/var/lib/nwr"
+install_dir: "/opt/nwr"

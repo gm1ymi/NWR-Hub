@@ -1,0 +1,17 @@
+[Unit]
+Description=NWR-Pi MVP single-channel capture (%i MHz)
+After=network.target
+Wants=nwr-samed.service
+
+[Service]
+Type=simple
+User=nwr
+Group=nwr
+SupplementaryGroups=plugdev
+Environment=NWR_CONFIG=/opt/nwr/nwr.yaml
+ExecStart=/opt/nwr/capture/nwr-one-channel.sh %i
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

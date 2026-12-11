@@ -1,0 +1,70 @@
+#!/bin/bash
+# build-asterisk.sh — Build & install Asterisk 22 LTS from source on Raspberry Pi 4
+# (Raspberry Pi OS Trixie / Bookworm, where apt does not ship an asterisk package).
+# Run as root: sudo /opt/nwr/build-asterisk.sh
+set -euo pipefail
+
+BUILD_DIR="/usr/src/asterisk-build"
+TARBALL="asterisk-22-current.tar.gz"
+URL="https://downloads.asterisk.org/pub/telephony/asterisk/${TARBALL}"
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y \
+    build-essential wget curl subversion git pkg-config \
+    libssl-dev libncurses-dev libsqlite3-dev uuid-dev libxml2-dev \
+    libedit-dev libjansson-dev libsrtp2-dev libsystemd-dev
+
+mkdir -p "$BUILD_DIR"
+cd "$BUILD_DIR"
+rm -rf asterisk-22.* "$TARBALL"
+wget -q --show-progress "$URL"
+tar -xzf "$TARBALL"
+cd asterisk-22.*
+
+# Install any remaining Debian prerequisites non-interactively
+contrib/scripts/install_prereq install || true
+
+# GCC 14 (Debian 13 / Trixie) compatibility insurance for bundled C libraries
+export CFLAGS="${CFLAGS:-} -Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types"
+
+./configure --with-jansson-bundled --with-pjproject-bundled
+
+make menuselect.makeopts
+# Avoid architecture-specific BUILD_NATIVE issues on ARM64/ARM32 Pis
+menuselect/menuselect --disable BUILD_NATIVE menuselect.makeopts
+
+MEM_MB="$(awk '/MemTotal:/ {print int($2/1024)}' /proc/meminfo)"
+JOBS="$(nproc)"
+if [ "$MEM_MB" -lt 2500 ] && [ "$JOBS" -gt 2 ]; then
+    JOBS=2
+fi
+
+make -j"$JOBS"
+make install
+if [ ! -f /etc/asterisk/asterisk.conf ]; then
+    make samples
+fi
+make config
+ldconfig
+
+# Create asterisk service user and set permissions
+id asterisk >/dev/null 2>&1 || useradd -r -m -d /var/lib/asterisk -s /usr/sbin/nologin asterisk
+chown -R asterisk:asterisk /etc/asterisk /var/lib/asterisk /var/log/asterisk /var/spool/asterisk /var/run/asterisk 2>/dev/null || true
+
+# Configure Asterisk to run as user/group asterisk
+if [ -f /etc/default/asterisk ]; then
+    sed -i 's/^#\?AST_USER=.*/AST_USER="asterisk"/' /etc/default/asterisk
+    sed -i 's/^#\?AST_GROUP=.*/AST_GROUP="asterisk"/' /etc/default/asterisk
+fi
+if [ -f /etc/asterisk/asterisk.conf ]; then
+    sed -i 's/^;runuser =.*/runuser = asterisk/' /etc/asterisk/asterisk.conf
+    sed -i 's/^;rungroup =.*/rungroup = asterisk/' /etc/asterisk/asterisk.conf
+fi
+
+systemctl daemon-reload
+systemctl enable --now asterisk
+
+echo
+echo "Asterisk installed and running:"
+asterisk -rx "core show version" || true

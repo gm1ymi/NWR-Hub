@@ -1,0 +1,14 @@
+[Unit]
+Description=NWR-Pi multi-channel SAME alert decoder & mailer
+After=network.target
+
+[Service]
+Type=simple
+User=nwr
+Group=nwr
+ExecStart=/usr/bin/python3 /opt/nwr/samed/nwr-same-bridge.py --config /opt/nwr/nwr.yaml
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

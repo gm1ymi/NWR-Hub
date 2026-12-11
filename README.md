@@ -1,0 +1,123 @@
+# NWR-Pi (`NWR_SDR`)
+
+One RTL-SDR on a Raspberry Pi receives all seven NOAA Weather Radio (NWR)
+channels simultaneously with **RTLSDR-Airband (multichannel NFM)**, exposes each
+channel as an extension on your **MeshPhone PBX** via Asterisk `MusicOnHold`
+(`mode=custom`), decodes **SAME** alert headers across all channels, and sends
+start/expiry email notifications for your counties.
+
+## Quick Start
+
+### 1. Fill in `nwr.yaml`
+Edit [`nwr.yaml`](nwr.yaml) — it is the single source of truth for everything in this kit:
+
+| Key | Purpose |
+|---|---|
+| `office_code` | Your MeshPhone PBX's 3-digit office code |
+| `extensions` | Seven unused 4-digit extensions (one per NWR frequency) |
+| `ivr_extension` | Optional 4-digit IVR extension ("press 1..7") |
+| `nwr_pi_host`, `pbx_host`, `pbx_callsign`, `iax_secret` | IAX2 trunk settings (for `deployment: separate`) |
+| `counties` | 6-digit FIPS codes (e.g. `036043` = Herkimer County, NY; automatically matches partial-county warnings) |
+
+Copy `.env.example` to `.env` (or `/opt/nwr/.env` on the Pi), fill in your SMTP
+credentials, and lock it down with `chmod 600 .env`.
+
+### 2. Generate configs & run offline validation
+```bash
+python3 generate-config.py
+python3 tests/test_validation.py
+```
+
+Generated files are written under `generated/`:
+- `generated/rtl_airband.conf` — 7-channel NFM config with dual localhost UDP outputs
+- `generated/musiconhold_nwr.conf` — Asterisk `MusicOnHold` classes (`mode=custom`, `format=slin`)
+- `generated/extensions_nwr_pi.conf` (or `extensions_nwr_colocated.conf`) — dialplan + optional IVR
+- `generated/pbx_nwr_snippets.conf` — `[from-internal-custom]` routing rules for `/etc/asterisk/extensions_custom.conf` on the PBX (leaves `meshphone.conf` untouched)
+- `generated/iax_nwr_pbx.conf` & `generated/iax_nwr_pi.conf` — mirrored IAX2 trunk (`auth=md5`)
+
+### Optional IVR Front Door (Spoken Menu)
+If you want a single extension callers can dial to pick any NWR channel by DTMF:
+1. In `nwr.yaml`, set `ivr_extension` to a free 4-digit extension (e.g. `"3570"`) and optionally customize `channel_labels` (e.g. `"162.425": "Middleville"`).
+2. Re-run `sudo -u nwr python3 /opt/nwr/generate-config.py`.
+3. Generate the spoken 8 kHz Asterisk voice prompt on the NWR Pi:
+   ```bash
+   sudo -u nwr python3 /opt/nwr/feeder/build-ivr-prompt.py
+   ```
+   This creates `/var/lib/nwr/sounds/nwr-ivr.wav` (*"NOAA Weather Radio. Press 1 for 162 point 400. Press 2 for 162 point 425, Middleville. ... Press 0 to repeat this menu."*).
+4. Copy the updated `extensions_nwr_pi.conf` to `/etc/asterisk/extensions_nwr.conf` on the NWR Pi, add the IVR lines from `generated/pbx_nwr_snippets.conf` under `[from-internal-custom]` in `/etc/asterisk/extensions_custom.conf` on your MeshPhone PBX, and run `asterisk -rx 'dialplan reload'` on both boxes.
+5. Callers can press `1`–`7` at any time during the announcement (barge-in) to jump straight to that channel, or `0`/`*` to repeat the menu.
+
+### 3. Deploy on Raspberry Pi 4 (Raspberry Pi OS 64-bit, Bookworm/Trixie)
+```bash
+sudo ./install.sh
+sudo /opt/nwr/capture/build-rtl-airband.sh
+sudo /opt/nwr/build-asterisk.sh    # if apt did not have an asterisk package (Bookworm/Trixie)
+```
+
+> **Raspberry Pi 4 notes:**
+> - **OS:** Raspberry Pi OS Lite **64-bit** is recommended (32-bit also works; `build-rtl-airband.sh` uses `-DPLATFORM=native` for Cortex-A72 and disables unused `SOAPYSDR`/`MIRISDR` backends).
+> - **Asterisk on Bookworm/Trixie:** Neither Debian 12 (Bookworm) nor Debian 13 (Trixie) ships an installable `asterisk` apt package. `install.sh` skips it cleanly and `build-asterisk.sh` builds Asterisk 22 LTS from source with GCC 14 compatibility and `chan_iax2` + `res_musiconhold` enabled.
+> - **USB port & power:** Plug the RTL-SDR into a **black USB 2.0 port** using a short (1–3 ft) shielded USB extension cable — the Pi 4's blue USB 3.0 ports radiate VHF/UHF noise and direct insertion traps heat. Use the official 5V/3A USB-C PSU to avoid dongle brownouts.
+> - **CPU headroom:** A Pi 4 easily handles all 7 channels (`rtl_airband` + 7× `sox`/`multimon-ng` + Asterisk). If you want even lower heat/CPU, list only your audible channels under `same_frequencies` in `nwr.yaml` (e.g. `["162.425", "162.450", "162.550"]`).
+
+Install the generated Asterisk files following `generated/README`, then reload Asterisk:
+```bash
+asterisk -rx 'moh reload'
+asterisk -rx 'dialplan reload'
+asterisk -rx 'iax2 reload'
+```
+
+### 4. Bench-test one channel (MVP: Middleville WXM-45, 162.425 MHz)
+> **Note:** Albany WXL-34 (162.550 MHz) has been out of service since 23 June 2026.
+> For Little Falls / Herkimer County, bench-test **162.425 MHz** first.
+
+```bash
+# Terminal 1 — capture 162.425 MHz onto the localhost UDP bus
+sudo -u nwr /opt/nwr/capture/nwr-one-channel.sh 162.425
+
+# Terminal 2 — verify audio locally (or dial your 162.425 MeshPhone extension)
+python3 /opt/nwr/feeder/nwr-moh.py --config /opt/nwr/nwr.yaml 162.425 \
+  | aplay -f S16_LE -r 8000 -c 1
+
+# Terminal 3 — verify SAME decoder
+sudo -u nwr python3 /opt/nwr/samed/nwr-same-bridge.py --config /opt/nwr/nwr.yaml --freqs 162.425 --test
+```
+
+### 5. Run all seven channels as services
+```bash
+sudo systemctl enable --now nwr-airband.service nwr-samed.service
+```
+
+## Layout
+
+```
+nwr.yaml                     single config file
+.env.example                 SMTP credentials template (never commit .env)
+generate-config.py           renders RTLSDR-Airband + Asterisk configs into generated/
+install.sh                   Raspberry Pi OS installer + DVB-T blacklist + udev rules + smoke tests
+build-asterisk.sh            compiles & enables Asterisk 22 LTS on Pi 4 (Bookworm/Trixie)
+nwr_config.py                shared YAML loader (PyYAML + built-in fallback)
+capture/
+  build-rtl-airband.sh       compiles RTLSDR-Airband with -DNFM=ON
+  nwr-one-channel.sh         1-channel rtl_fm MVP -> UDP bus (same format as rtl_airband)
+  udp-send.py                non-blocking stdin -> UDP fan-out helper
+feeder/
+  nwr-moh.py                 Asterisk MusicOnHold custom app (UDP 16 kHz f32le -> 8 kHz s16le)
+  build-ivr-prompt.py        generates spoken 8 kHz WAV menu (/var/lib/nwr/sounds/nwr-ivr.wav)
+  README.md                  how Asterisk MusicOnHold streaming works
+samed/
+  nwr-same-bridge.py         7-channel UDP -> sox (22.05 kHz) -> stdbuf -oL multimon-ng -> SameProcessor
+  nwr-samed.py               SAME parser, sub-county FIPS filter, year-aware SQLite dedup, expiry tracker
+  sample-same.txt            offline test corpus (KALY/NWS, partial county, triple header, EOM)
+alertd/
+  nwr-mailer.py              SMTP mailer (STARTTLS / SMTPS / local relay, county & event names, extension)
+systemd/                     nwr-airband.service, nwr-one-channel@.service, nwr-samed.service, tmpfiles
+tests/
+  test_validation.py         offline validation suite
+```
+
+## Safety note
+
+This is a listening and notification convenience layer, not a life-safety device.
+Keep a dedicated commercial NOAA weather radio or phone Wireless Emergency Alerts
+as your primary warning backstop.

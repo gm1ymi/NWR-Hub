@@ -1,0 +1,16 @@
+[Unit]
+Description=NWR-Pi 7-channel RTLSDR-Airband NFM capture
+After=network.target
+Wants=nwr-samed.service
+
+[Service]
+Type=simple
+User=nwr
+Group=nwr
+SupplementaryGroups=plugdev
+ExecStart=/usr/local/bin/rtl_airband -f -c /opt/nwr/generated/rtl_airband.conf
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
