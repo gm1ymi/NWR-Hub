@@ -46,6 +46,14 @@ channel_labels:
   "162.450": "Cooperstown"
   "162.550": "Syracuse"
 
+# NWR transmitter callsigns per frequency — used as the TO address when
+# posting packet BBS bulletins (SB <callsign>@WXALRT, e.g. SB WXM45@WXALRT).
+# Unmapped frequencies fall back to the sanitized SAME WFO ID (e.g. KALY).
+channel_callsigns:
+  "162.425": "WXM45"
+  "162.450": "WWH35"
+  "162.550": "WXL31"
+
 # SDR settings for RTLSDR-Airband (multichannel NFM) and rtl_fm MVP.
 # center_freq_mhz is offset 12.5 kHz off 162.475 so no NWR channel sits on the DC bin.
 # sample_rate_msps: 2.56 is RTLSDR-Airband's native power-of-two RTL-SDR rate.
@@ -86,6 +94,27 @@ counties:
   - "036043"   # Herkimer County, NY
 events: []
 notify_on_expiry: true
+
+# Notification channels — email and packet BBS run independently so an
+# internet/SMTP outage never blocks local JNOS/BPQ bulletin delivery.
+email:
+  enabled: true
+
+# Optional Packet BBS bulletin posting (JNOS or BPQ via TCP/Telnet).
+# Posts: SB <channel_callsign>@<at_domain> (e.g. SB WXM45@WXALRT)
+# Put your BBS Telnet password in .env as BBS_PASS (never here).
+bbs:
+  enabled: false
+  type: "jnos"             # "jnos" (default) or "bpq"
+  host: "jnos.local.mesh"
+  port: 23                 # 23 for JNOS, typically 8010 for BPQ
+  callsign: "GM1YMI"       # login callsign (can also override with BBS_USER in .env)
+  bbs_command: ""          # "" for JNOS; set "BBS" if BPQ lands at node prompt first
+  at_domain: "WXALRT"      # bulletin @distribution (e.g. WXALRT or WXALRT.NY.USA.NOAM)
+  events: []               # empty = inherit top-level events filter
+  exclude_events: []       # empty = do not exclude RWT/RMT by default
+  post_on_expiry: true
+  timeout_sec: 15
 
 # Optional human-readable names for alert emails (5-digit SSCCC -> label).
 county_names:

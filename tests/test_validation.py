@@ -42,6 +42,8 @@ moh_mod = load_module("nwr_moh", os.path.join("feeder", "nwr-moh.py"))
 ivr_mod = load_module("build_ivr_prompt", os.path.join("feeder", "build-ivr-prompt.py"))
 samed_mod = load_module("nwr_samed", os.path.join("samed", "nwr-samed.py"))
 mailer_mod = load_module("nwr_mailer", os.path.join("alertd", "nwr-mailer.py"))
+fmt_mod = load_module("nwr_format", os.path.join("alertd", "nwr_format.py"))
+bbs_mod = load_module("nwr_bbs", os.path.join("alertd", "nwr-bbs.py"))
 
 
 def make_test_yaml(path, deployment="separate", ivr_extension="4900"):
@@ -65,6 +67,10 @@ ivr_extension: "{ivr_extension}"
 channel_labels:
   "162.425": "Middleville"
   "162.450": "Cooperstown"
+channel_callsigns:
+  "162.425": "WXM45"
+  "162.450": "WWH35"
+  "162.550": "WXL31"
 sdr:
   device_index: 0
   center_freq_mhz: 162.4875
@@ -448,6 +454,237 @@ class TestSameParserAndMailer(unittest.TestCase):
         self.assertIn("[NWR EXPIRED] Tornado Warning", received[0])
         self.assertIn("Herkimer County, NY (036043)", received[0])
         self.assertIn("5554902 (local 4902)", received[0])
+
+
+class TestPacketBBS(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="nwr-bbs-")
+        self.cfg_path = os.path.join(self.tmp, "nwr.yaml")
+        make_test_yaml(self.cfg_path)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_recipient_and_ascii_formatting(self):
+        cfg = gen_mod.load_yaml(self.cfg_path)
+        self.assertEqual(fmt_mod.resolve_bbs_recipient("162.425", "KALY/NWS", cfg), "WXM45")
+        self.assertEqual(fmt_mod.resolve_bbs_recipient("162.450", "KBGM/NWS", cfg), "WWH35")
+        # Unmapped channel falls back to sanitized SAME WFO prefix
+        self.assertEqual(fmt_mod.resolve_bbs_recipient("162.400", "KALY/NWS", cfg), "KALY")
+        self.assertEqual(fmt_mod.resolve_bbs_recipient("", "", cfg), "NWR")
+
+        subj, body = fmt_mod.build_alert_message(
+            kind="start",
+            event="SVR",
+            areas="236043",
+            station="KALY/NWS",
+            raw="ZCZC-WXR-SVR-236043+0045-3421915-KALY/NWS-",
+            freq="162.425",
+            extension="3153572 (local 3572)",
+            ascii_mode=True,
+            max_subject=60,
+            wrap_width=78,
+        )
+        # Pure 7-bit ASCII, <= 60 chars subject, <= 78 chars per body line
+        subj.encode("ascii")
+        body.encode("ascii")
+        self.assertLessEqual(len(subj), 60)
+        self.assertNotIn("\u2014", subj)
+        for line in body.splitlines():
+            self.assertLessEqual(len(line), 78)
+
+        # /EX escaping in body lines
+        escaped = bbs_mod.escape_body_lines("hello\n/EX\n/ex sneaky\nnormal\n")
+        self.assertEqual(escaped, ["hello", " /EX", " /ex sneaky", "normal"])
+
+    def _run_mock_bbs(self, mode):
+        transcript = []
+        iac_replies = bytearray()
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", 0))
+        port = srv.getsockname()[1]
+        srv.listen(1)
+
+        def read_line(conn, rem):
+            while b"\n" not in rem:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return None, rem
+                # Separate any Telnet IAC replies from plain ASCII lines
+                i = 0
+                clean = bytearray()
+                while i < len(chunk):
+                    if chunk[i] == 255 and i + 2 < len(chunk):
+                        iac_replies.extend(chunk[i : i + 3])
+                        i += 3
+                    else:
+                        clean.append(chunk[i])
+                        i += 1
+                rem += bytes(clean)
+            line, rem = rem.split(b"\n", 1)
+            return line.rstrip(b"\r").decode("ascii", "ignore"), rem
+
+        def server():
+            conn, _ = srv.accept()
+            rem = b""
+            with conn:
+                if mode == "jnos":
+                    # Send Telnet IAC WILL ECHO + DO SGA followed by JNOS login prompt
+                    conn.sendall(bytes([255, 251, 1, 255, 253, 3]) + b"JNOS 2.0o\r\nlogin: ")
+                    user, rem = read_line(conn, rem)
+                    transcript.append(("user", user))
+                    conn.sendall(b"Password: ")
+                    pw, rem = read_line(conn, rem)
+                    transcript.append(("pass", pw))
+                    conn.sendall(b"Welcome to JNOS BBS\r\nArea: gm1ymi (#1) > ")
+                    cmd, rem = read_line(conn, rem)
+                    transcript.append(("cmd", cmd))
+                    conn.sendall(b"Subject: ")
+                    subj, rem = read_line(conn, rem)
+                    transcript.append(("subject", subj))
+                    conn.sendall(b"Enter message.  End with /EX or ^Z in first column:\r\n")
+                else:
+                    conn.sendall(b"BPQ32 Telnet Server\r\nuser:")
+                    user, rem = read_line(conn, rem)
+                    transcript.append(("user", user))
+                    conn.sendall(b"Password:")
+                    pw, rem = read_line(conn, rem)
+                    transcript.append(("pass", pw))
+                    conn.sendall(b"Connected to K2AND-7 Node)\r\n")
+                    node_cmd, rem = read_line(conn, rem)
+                    transcript.append(("node_cmd", node_cmd))
+                    conn.sendall(b"[BPQ-6.0.24]\r\nde K2AND-1>")
+                    cmd, rem = read_line(conn, rem)
+                    transcript.append(("cmd", cmd))
+                    conn.sendall(b"Enter Title (only): ")
+                    subj, rem = read_line(conn, rem)
+                    transcript.append(("subject", subj))
+                    conn.sendall(b"Enter Message Text (end with /ex or ctrl/z)\r\n")
+
+                body_lines = []
+                while True:
+                    line, rem = read_line(conn, rem)
+                    if line is None or line.upper() == "/EX":
+                        break
+                    body_lines.append(line)
+                transcript.append(("body", "\n".join(body_lines)))
+                conn.sendall(b"Message: 42 Saved\r\nArea: gm1ymi (#1) > ")
+                bye, rem = read_line(conn, rem)
+                transcript.append(("bye", bye))
+
+        t = threading.Thread(target=server, daemon=True)
+        t.start()
+        return srv, port, t, transcript, iac_replies
+
+    def test_live_mock_jnos_post(self):
+        srv, port, t, transcript, iac_replies = self._run_mock_bbs("jnos")
+        env_path = os.path.join(self.tmp, ".env")
+        with open(env_path, "w", encoding="utf-8") as f:
+            f.write("BBS_USER=GM1YMI\nBBS_PASS=jnos-secret\n")
+        try:
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    os.path.join(ROOT, "alertd", "nwr-bbs.py"),
+                    "--type",
+                    "jnos",
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    str(port),
+                    "--event",
+                    "TOR",
+                    "--areas",
+                    "036043",
+                    "--station",
+                    "KALY/NWS",
+                    "--freq",
+                    "162.425",
+                    "--extension",
+                    "3153572 (local 3572)",
+                    "--raw",
+                    "ZCZC-WXR-TOR-036043+0030-3421800-KALY/NWS-",
+                    "--config",
+                    self.cfg_path,
+                    "--env",
+                    env_path,
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=10,
+            )
+            self.assertEqual(res.returncode, 0)
+        finally:
+            t.join(timeout=3)
+            srv.close()
+
+        items = dict(transcript)
+        self.assertEqual(items["user"], "GM1YMI")
+        self.assertEqual(items["pass"], "jnos-secret")
+        self.assertEqual(items["cmd"], "SB WXM45@WXALRT")
+        self.assertIn("Tornado Warning", items["subject"])
+        self.assertIn("Herkimer County, NY (036043)", items["body"])
+        self.assertIn("3153572 (local 3572)", items["body"])
+        self.assertEqual(items["bye"], "B")
+        # Verified Telnet IAC replies (DONT 1, WONT 3) were sent back to JNOS
+        self.assertEqual(bytes(iac_replies), bytes([255, 254, 1, 255, 252, 3]))
+
+    def test_live_mock_bpq_post(self):
+        srv, port, t, transcript, _ = self._run_mock_bbs("bpq")
+        try:
+            bbs_mod.post_bulletin(
+                bbs_type="bpq",
+                host="127.0.0.1",
+                port=port,
+                callsign="GM1YMI",
+                password="bpq-secret",
+                to_addr="WXM45",
+                at_domain="WXALRT",
+                subject="[NWR] Required Weekly Test - Herkimer County, NY",
+                body="Required Weekly Test (RWT)\nCounties: Herkimer County, NY (036043)\n",
+                bbs_command="BBS",
+                timeout=5.0,
+            )
+        finally:
+            t.join(timeout=3)
+            srv.close()
+
+        items = dict(transcript)
+        self.assertEqual(items["user"], "GM1YMI")
+        self.assertEqual(items["pass"], "bpq-secret")
+        self.assertEqual(items["node_cmd"], "BBS")
+        self.assertEqual(items["cmd"], "SB WXM45@WXALRT")
+        self.assertEqual(items["bye"], "B")
+
+    def test_samed_dispatches_email_and_bbs_with_defaults(self):
+        with open(self.cfg_path, "a", encoding="utf-8") as f:
+            f.write(
+                "\nemail:\n  enabled: true\n"
+                "bbs:\n  enabled: true\n  type: jnos\n  host: 127.0.0.1\n  port: 23\n"
+                "  callsign: GM1YMI\n  at_domain: WXALRT\n  exclude_events: []\n  post_on_expiry: true\n"
+            )
+        db_path = os.path.join(self.tmp, "both.db")
+        res = subprocess.run(
+            [
+                sys.executable,
+                os.path.join(ROOT, "samed", "nwr-samed.py"),
+                os.path.join(ROOT, "samed", "sample-same.txt"),
+                "--config",
+                self.cfg_path,
+                "--db",
+                db_path,
+                "--test",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        # Both email and JNOS SB WXM45@WXALRT fire for RWT (not excluded by default) and SVR
+        self.assertIn("-> would mail:", res.stdout)
+        self.assertIn("-> would post BBS:", res.stdout)
+        self.assertEqual(res.stdout.count("SB WXM45@WXALRT"), 2)
 
 
 class TestShellScripts(unittest.TestCase):

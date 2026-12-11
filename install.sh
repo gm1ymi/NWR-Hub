@@ -53,7 +53,8 @@ chmod +x \
     /opt/nwr/feeder/build-ivr-prompt.py \
     /opt/nwr/samed/nwr-samed.py \
     /opt/nwr/samed/nwr-same-bridge.py \
-    /opt/nwr/alertd/nwr-mailer.py
+    /opt/nwr/alertd/nwr-mailer.py \
+    /opt/nwr/alertd/nwr-bbs.py
 
 chown -R nwr:nwr /opt/nwr /var/lib/nwr /run/nwr
 

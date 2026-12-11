@@ -37,6 +37,7 @@ from nwr_config import load_yaml
 
 DEFAULT_CONFIG = os.path.join(ROOT, "nwr.yaml")
 DEFAULT_MAILER = os.path.join(ROOT, "alertd", "nwr-mailer.py")
+DEFAULT_BBS = os.path.join(ROOT, "alertd", "nwr-bbs.py")
 
 # Optional leading channel tag like "[162.425] "
 FREQ_TAG_RE = re.compile(r"^\[(\d{3}\.\d{3})\]\s*")
@@ -169,7 +170,7 @@ def load_yaml_config(config_path):
 
 
 class SameProcessor:
-    """Stateful SAME line processor with SQLite dedup, filtering, and mail dispatch."""
+    """Stateful SAME line processor with SQLite dedup, filtering, and alert dispatch."""
 
     def __init__(
         self,
@@ -182,6 +183,7 @@ class SameProcessor:
         test_mode=False,
         sync_mail=False,
         mailer_path=DEFAULT_MAILER,
+        bbs_path=DEFAULT_BBS,
     ):
         self.cfg = cfg if cfg is not None else load_yaml_config(config_path)
         self.config_path = config_path
@@ -193,12 +195,28 @@ class SameProcessor:
         self.test_mode = bool(test_mode)
         self.sync_mail = bool(sync_mail or test_mode)
         self.mailer_path = mailer_path
+        self.bbs_path = bbs_path
+
+        email_cfg = self.cfg.get("email", {}) or {}
+        self.email_enabled = bool(email_cfg.get("enabled", True))
+
+        bbs_cfg = self.cfg.get("bbs", {}) or {}
+        self.bbs_enabled = bool(bbs_cfg.get("enabled", False))
+        self.bbs_events = [
+            str(e).strip().upper() for e in (bbs_cfg.get("events") or []) if str(e).strip()
+        ]
+        self.bbs_exclude_events = [
+            str(e).strip().upper()
+            for e in (bbs_cfg.get("exclude_events") or [])
+            if str(e).strip()
+        ]
+        self.bbs_post_on_expiry = bool(bbs_cfg.get("post_on_expiry", True))
 
         self._mail_queue = queue.Queue()
         self._mail_thread = None
         if not self.sync_mail:
             self._mail_thread = threading.Thread(
-                target=self._mail_worker, name="nwr-mail-worker", daemon=True
+                target=self._mail_worker, name="nwr-notify-worker", daemon=True
             )
             self._mail_thread.start()
 
@@ -221,9 +239,9 @@ class SameProcessor:
             return f"{office}{ext} (local {ext})"
         return ext
 
-    def _dispatch_mail(self, cmd):
+    def _dispatch_cmd(self, cmd):
         if self.sync_mail:
-            self._run_mailer(cmd)
+            self._run_notifier(cmd)
         else:
             self._mail_queue.put(cmd)
 
@@ -232,20 +250,21 @@ class SameProcessor:
             cmd = self._mail_queue.get()
             if cmd is None:
                 return
-            self._run_mailer(cmd)
+            self._run_notifier(cmd)
 
-    def _run_mailer(self, cmd):
+    def _run_notifier(self, cmd):
+        label = os.path.basename(cmd[1]) if len(cmd) > 1 else "notifier"
         try:
             subprocess.run(cmd, check=False, timeout=30)
         except subprocess.TimeoutExpired:
-            print("WARNING: nwr-mailer timed out after 30s", file=sys.stderr, flush=True)
+            print(f"WARNING: {label} timed out after 30s", file=sys.stderr, flush=True)
         except OSError as e:
-            print(f"WARNING: failed to invoke mailer: {e}", file=sys.stderr, flush=True)
+            print(f"WARNING: failed to invoke {label}: {e}", file=sys.stderr, flush=True)
 
-    def _build_mailer_cmd(self, alert, kind="start"):
+    def _build_notifier_cmd(self, script_path, alert, kind="start"):
         cmd = [
             sys.executable,
-            self.mailer_path,
+            script_path,
             "--kind",
             kind,
             "--event",
@@ -273,6 +292,31 @@ class SameProcessor:
         if self.test_mode:
             cmd.append("--test")
         return cmd
+
+    def _bbs_wants_event(self, event_code: str, kind: str) -> bool:
+        if not self.bbs_enabled:
+            return False
+        if kind == "end" and not self.bbs_post_on_expiry:
+            return False
+        ev = event_code.upper()
+        if self.bbs_exclude_events and ev in self.bbs_exclude_events:
+            return False
+        if self.bbs_events and ev not in self.bbs_events:
+            return False
+        return True
+
+    def _notify_all(self, alert, kind="start"):
+        if self.email_enabled:
+            if kind == "start" or self.notify_on_expiry:
+                cmd = self._build_notifier_cmd(self.mailer_path, alert, kind=kind)
+                if self.test_mode:
+                    print("  -> would mail:", " ".join(cmd), flush=True)
+                self._dispatch_cmd(cmd)
+        if self._bbs_wants_event(alert["event"], kind):
+            cmd = self._build_notifier_cmd(self.bbs_path, alert, kind=kind)
+            if self.test_mode:
+                print("  -> would post BBS:", " ".join(cmd), flush=True)
+            self._dispatch_cmd(cmd)
 
     def process_line(self, line: str, default_freq: str = "", now=None):
         """Process one line of multimon-ng output. Returns status string."""
@@ -334,15 +378,12 @@ class SameProcessor:
             print("  -> outside filter, logged only", flush=True)
             return "logged"
 
-        cmd = self._build_mailer_cmd(alert, kind="start")
-        if self.test_mode:
-            print("  -> would mail:", " ".join(cmd), flush=True)
-        self._dispatch_mail(cmd)
+        self._notify_all(alert, kind="start")
         return "notified"
 
     def check_expiries(self, now=None):
-        """Send expiry emails for notified alerts whose expires_utc has passed."""
-        if not self.notify_on_expiry:
+        """Send expiry notifications for notified alerts whose expires_utc has passed."""
+        if not (self.notify_on_expiry or (self.bbs_enabled and self.bbs_post_on_expiry)):
             return 0
         now_iso = (now or datetime.now(timezone.utc)).isoformat()
         with self.db_lock:
@@ -377,8 +418,7 @@ class SameProcessor:
                 f"EXPIRED {event} areas={areas} station={station} expired={expires_utc}",
                 flush=True,
             )
-            cmd = self._build_mailer_cmd(alert, kind="end")
-            self._dispatch_mail(cmd)
+            self._notify_all(alert, kind="end")
         return len(rows)
 
 

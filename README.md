@@ -47,6 +47,26 @@ If you want a single extension callers can dial to pick any NWR channel by DTMF:
 4. Copy the updated `extensions_nwr_pi.conf` to `/etc/asterisk/extensions_nwr.conf` on the NWR Pi, add the IVR lines from `generated/pbx_nwr_snippets.conf` under `[from-internal-custom]` in `/etc/asterisk/extensions_custom.conf` on your MeshPhone PBX, and run `asterisk -rx 'dialplan reload'` on both boxes.
 5. Callers can press `1`–`7` at any time during the announcement (barge-in) to jump straight to that channel, or `0`/`*` to repeat the menu.
 
+### Optional Packet BBS Bulletins (JNOS / BPQ)
+Alongside (or instead of) SMTP email, `nwr-samed` can log into a **JNOS** or **BPQ** packet BBS over TCP/Telnet and post a bulletin (`SB <NWR_CALLSIGN>@WXALRT`, e.g. `SB WXM45@WXALRT`) containing the same alert details in clean 7-bit ASCII:
+1. In `nwr.yaml`, check `channel_callsigns` (maps each NWR frequency to its transmitter callsign; unmapped channels fall back to the SAME WFO ID) and configure `bbs:`:
+   - Set `enabled: true`, `type: "jnos"` (or `"bpq"`), `host`, `port` (`23` for JNOS, `8010` for BPQ), `callsign`, and `at_domain: "WXALRT"`.
+2. Add `BBS_PASS=<your-password>` to `/opt/nwr/.env` (`chmod 600`).
+3. Dry-run and live-test from the Pi:
+   ```bash
+   # Dry run (prints exact SB command, title, and ASCII body):
+   sudo -u nwr python3 /opt/nwr/alertd/nwr-bbs.py \
+     --event RWT --areas 036043 --station KALY/NWS --freq 162.425 \
+     --raw "ZCZC-WXR-RWT-036043+0030-3421800-KALY/NWS-" \
+     --config /opt/nwr/nwr.yaml --test
+
+   # Live post to JNOS/BPQ (remove --test):
+   sudo -u nwr python3 /opt/nwr/alertd/nwr-bbs.py \
+     --event RWT --areas 036043 --station KALY/NWS --freq 162.425 \
+     --raw "ZCZC-WXR-RWT-036043+0030-3421800-KALY/NWS-" \
+     --config /opt/nwr/nwr.yaml
+   ```
+
 ### 3. Deploy on Raspberry Pi 4 (Raspberry Pi OS 64-bit, Bookworm/Trixie)
 ```bash
 sudo ./install.sh
@@ -110,7 +130,9 @@ samed/
   nwr-samed.py               SAME parser, sub-county FIPS filter, year-aware SQLite dedup, expiry tracker
   sample-same.txt            offline test corpus (KALY/NWS, partial county, triple header, EOM)
 alertd/
+  nwr_format.py              shared alert formatting, county/event lookup, ASCII wrapping
   nwr-mailer.py              SMTP mailer (STARTTLS / SMTPS / local relay, county & event names, extension)
+  nwr-bbs.py                 JNOS / BPQ Telnet packet BBS bulletin poster (SB <callsign>@WXALRT)
 systemd/                     nwr-airband.service, nwr-one-channel@.service, nwr-samed.service, tmpfiles
 tests/
   test_validation.py         offline validation suite
