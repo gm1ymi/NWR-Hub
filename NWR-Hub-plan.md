@@ -1,7 +1,7 @@
 # NWR-Hub — NOAA Weather Radio Gateway for Raspberry Pi
 
 **Project:** `NWR-Hub`
-**Goal:** One RTL-SDR on a Raspberry Pi receives **all seven** NOAA Weather Radio (NWR) channels at once via **RTLSDR-Airband** (multichannel NFM), exposes each channel as an **extension on Andrew's MeshPhone PBX** via Asterisk `MusicOnHold` (`mode=custom`), decodes SAME alert headers in real time across all channels, and sends email + JNOS/BPQ packet BBS notifications for the alerts you care about.
+**Goal:** One RTL-SDR on a Raspberry Pi receives **all seven** NOAA Weather Radio (NWR) channels at once via **RTLSDR-Airband** (multichannel NFM), exposes each channel as an **extension on MeshPhone PBX** via Asterisk `MusicOnHold` (`mode=custom`), decodes SAME alert headers in real time across all channels, and sends email + JNOS/BPQ packet BBS notifications for the alerts you care about.
 
 ---
 
@@ -15,7 +15,7 @@ One honest limit: if two transmitters share a frequency in your area, the dongle
 
 ## 1a. Local transmitter — Middleville, not Albany
 
-For Little Falls / Herkimer County the local transmitter is **Middleville, WXM-45, 162.425 MHz** (NWS Albany, SAME station `KALY/NWS`), carrying Herkimer, Fulton, Hamilton, Lewis, Madison, Montgomery, Oneida, Otsego, and Schoharie counties. **Albany WXL-34 on 162.550 has been out of service since 23 June 2026** (antenna damage, no return date published as of 3 Dec 2026 — NWS outage list). So the MVP channel is **162.425**, not 162.550. Syracuse WXL-31 (162.550) and Cooperstown WWH-35 (162.450, Binghamton WFO `KBGM/NWS`) may also be audible.
+For Herkimer County the local transmitter is **Middleville, WXM-45, 162.425 MHz** (NWS Albany, SAME station `KALY/NWS`), carrying Herkimer, Fulton, Hamilton, Lewis, Madison, Montgomery, Oneida, Otsego, and Schoharie counties. **Albany WXL-34 on 162.550 has been out of service since 23 June 2026** (antenna damage, no return date published as of 3 Dec 2026 — NWS outage list). So the MVP channel is **162.425**, not 162.550. Syracuse WXL-31 (162.550) and Cooperstown WWH-35 (162.450, Binghamton WFO `KBGM/NWS`) may also be audible.
 
 ## 2. Hardware
 
