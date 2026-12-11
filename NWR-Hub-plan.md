@@ -1,7 +1,7 @@
-# NWR-Pi — NOAA Weather Radio Gateway for Raspberry Pi (`NWR_SDR`)
+# NWR-Hub — NOAA Weather Radio Gateway for Raspberry Pi
 
-**Working title:** `nwrpi`
-**Goal:** One RTL-SDR on a Raspberry Pi receives **all seven** NOAA Weather Radio (NWR) channels at once via **RTLSDR-Airband** (multichannel NFM), exposes each channel as an **extension on Andrew's MeshPhone PBX** via Asterisk `MusicOnHold` (`mode=custom`), decodes SAME alert headers in real time across all channels, and sends email notifications for the alerts you care about.
+**Project:** `NWR-Hub`
+**Goal:** One RTL-SDR on a Raspberry Pi receives **all seven** NOAA Weather Radio (NWR) channels at once via **RTLSDR-Airband** (multichannel NFM), exposes each channel as an **extension on Andrew's MeshPhone PBX** via Asterisk `MusicOnHold` (`mode=custom`), decodes SAME alert headers in real time across all channels, and sends email + JNOS/BPQ packet BBS notifications for the alerts you care about.
 
 ---
 
@@ -67,7 +67,7 @@ For Little Falls / Herkimer County the local transmitter is **Middleville, WXM-4
 - With `[general] cachertclasses=yes`, Asterisk launches **one** [`feeder/nwr-moh.py`](feeder/nwr-moh.py) helper per NWR channel and broadcasts that single live PCM stream to any number of simultaneous callers.
 - Callers are listen-only by definition — no mute/DTMF menu loopholes, no Local-channel origination races, and no separate feeder systemd units.
 - `nwr-moh.py` performs click-free 7-tap Hamming-windowed anti-aliasing decimation (16 kHz `f32le` → 8 kHz `s16le`) and emits paced 20 ms silence frames if UDP pauses during capture restarts.
-- Supports both **Deployment A (separate NWR Pi trunked via IAX2 `auth=md5`)** and **Deployment B (colocated on the PBX)**, plus an optional DTMF **IVR front door** (`ivr_extension` in `nwr.yaml`).
+- Supports both **Deployment A (separate NWR-Hub Pi trunked via IAX2 `auth=md5`)** and **Deployment B (colocated on the PBX)**, plus an optional DTMF **IVR front door** (`ivr_extension` in `nwr.yaml`).
 
 ### 4.3 Multi-channel SAME Decoding & Alerting
 - [`samed/nwr-same-bridge.py`](samed/nwr-same-bridge.py) listens on UDP `17400..17406`, resamples each channel to 22,050 Hz `s16le` via `sox`, and feeds `stdbuf -oL multimon-ng -a EAS` (preventing glibc 4 KB pipe buffering from delaying alerts).

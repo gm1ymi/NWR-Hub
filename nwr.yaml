@@ -1,22 +1,23 @@
-# NWR-Pi configuration — fill in the values marked FILL IN, then run:
+# NWR-Hub configuration — fill in the values marked FILL IN, then run:
 #   ./generate-config.py
 # Everything in this kit (Asterisk dialplan, MusicOnHold, IAX2 trunk,
-# RTLSDR-Airband config, SAME decoder, and mailer) reads from this file.
-# Do NOT put SMTP passwords here — put those in .env (see .env.example).
+# RTLSDR-Airband config, SAME decoder, email & packet BBS) reads from this file.
+# Do NOT put SMTP or BBS passwords here — put those in .env (see .env.example).
 
 # Your MeshPhone PBX's 3-digit office code (first 3 digits of your
 # 7-digit MeshPhone numbers). FILL IN.
 office_code: "XXX"
 
 # Deployment shape:
-#   "separate"  = dedicated NWR Pi trunked to your MeshPhone PBX over IAX2 (recommended)
+#   "separate"  = dedicated NWR-Hub Pi trunked to your MeshPhone PBX over IAX2 (recommended)
 #   "colocated" = RTL-SDR plugged straight into the PBX
 deployment: separate
 
 # IAX2 trunk settings (used when deployment: separate).
-# Both sides are generated into generated/iax_nwr_pbx.conf and generated/iax_nwr_pi.conf.
-nwr_pi_host: "nwr-pi.local.mesh"
-nwr_pi_callsign: "NWR-PI"
+# Both sides are generated into generated/iax_nwr_pbx.conf and generated/iax_nwr_hub.conf.
+nwr_hub_host: "nwr-hub.local.mesh"
+nwr_hub_callsign: "NWR-HUB"
+iax_trunk_name: "nwr-hub"
 pbx_host: "pbx.local.mesh"
 pbx_callsign: "MY-PBX"
 iax_secret: "CHANGE-ME"

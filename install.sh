@@ -1,5 +1,5 @@
 #!/bin/bash
-# install.sh — Install NWR-Pi on Raspberry Pi OS (64-bit, Bookworm/Trixie).
+# install.sh — Install NWR-Hub on Raspberry Pi OS (64-bit, Bookworm/Trixie).
 # Run on the Pi as root from this directory: sudo ./install.sh
 #
 # Installs runtime dependencies, creates the nwr service user, installs

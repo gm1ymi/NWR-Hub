@@ -1,5 +1,5 @@
 [Unit]
-Description=NWR-Pi multi-channel SAME alert decoder & mailer
+Description=NWR-Hub multi-channel SAME alert decoder & notifier
 After=network.target
 
 [Service]

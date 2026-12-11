@@ -1,10 +1,10 @@
-# NWR-Pi (`NWR_SDR`)
+# NWR-Hub
 
 One RTL-SDR on a Raspberry Pi receives all seven NOAA Weather Radio (NWR)
 channels simultaneously with **RTLSDR-Airband (multichannel NFM)**, exposes each
 channel as an extension on your **MeshPhone PBX** via Asterisk `MusicOnHold`
 (`mode=custom`), decodes **SAME** alert headers across all channels, and sends
-start/expiry email notifications for your counties.
+start/expiry notifications via SMTP email and JNOS/BPQ packet BBS (`SB <callsign>@WXALRT`).
 
 ## Quick Start
 
@@ -16,7 +16,7 @@ Edit [`nwr.yaml`](nwr.yaml) — it is the single source of truth for everything 
 | `office_code` | Your MeshPhone PBX's 3-digit office code |
 | `extensions` | Seven unused 4-digit extensions (one per NWR frequency) |
 | `ivr_extension` | Optional 4-digit IVR extension ("press 1..7") |
-| `nwr_pi_host`, `pbx_host`, `pbx_callsign`, `iax_secret` | IAX2 trunk settings (for `deployment: separate`) |
+| `nwr_hub_host`, `pbx_host`, `pbx_callsign`, `iax_secret` | IAX2 trunk settings (for `deployment: separate`) |
 | `counties` | 6-digit FIPS codes (e.g. `036043` = Herkimer County, NY; automatically matches partial-county warnings) |
 
 Copy `.env.example` to `.env` (or `/opt/nwr/.env` on the Pi), fill in your SMTP
@@ -31,20 +31,20 @@ python3 tests/test_validation.py
 Generated files are written under `generated/`:
 - `generated/rtl_airband.conf` — 7-channel NFM config with dual localhost UDP outputs
 - `generated/musiconhold_nwr.conf` — Asterisk `MusicOnHold` classes (`mode=custom`, `format=slin`)
-- `generated/extensions_nwr_pi.conf` (or `extensions_nwr_colocated.conf`) — dialplan + optional IVR
+- `generated/extensions_nwr_hub.conf` (or `extensions_nwr_colocated.conf`) — dialplan + optional IVR
 - `generated/pbx_nwr_snippets.conf` — `[from-internal-custom]` routing rules for `/etc/asterisk/extensions_custom.conf` on the PBX (leaves `meshphone.conf` untouched)
-- `generated/iax_nwr_pbx.conf` & `generated/iax_nwr_pi.conf` — mirrored IAX2 trunk (`auth=md5`)
+- `generated/iax_nwr_pbx.conf` & `generated/iax_nwr_hub.conf` — mirrored IAX2 trunk (`auth=md5`)
 
 ### Optional IVR Front Door (Spoken Menu)
 If you want a single extension callers can dial to pick any NWR channel by DTMF:
 1. In `nwr.yaml`, set `ivr_extension` to a free 4-digit extension (e.g. `"3570"`) and optionally customize `channel_labels` (e.g. `"162.425": "Middleville"`).
 2. Re-run `sudo -u nwr python3 /opt/nwr/generate-config.py`.
-3. Generate the spoken 8 kHz Asterisk voice prompt on the NWR Pi:
+3. Generate the spoken 8 kHz Asterisk voice prompt on the NWR-Hub Pi:
    ```bash
    sudo -u nwr python3 /opt/nwr/feeder/build-ivr-prompt.py
    ```
    This creates `/var/lib/nwr/sounds/nwr-ivr.wav` (*"NOAA Weather Radio. Press 1 for 162 point 400. Press 2 for 162 point 425, Middleville. ... Press 0 to repeat this menu."*).
-4. Copy the updated `extensions_nwr_pi.conf` to `/etc/asterisk/extensions_nwr.conf` on the NWR Pi, add the IVR lines from `generated/pbx_nwr_snippets.conf` under `[from-internal-custom]` in `/etc/asterisk/extensions_custom.conf` on your MeshPhone PBX, and run `asterisk -rx 'dialplan reload'` on both boxes.
+4. Copy the updated `extensions_nwr_hub.conf` to `/etc/asterisk/extensions_nwr.conf` on the NWR-Hub Pi, add the IVR lines from `generated/pbx_nwr_snippets.conf` under `[from-internal-custom]` in `/etc/asterisk/extensions_custom.conf` on your MeshPhone PBX, and run `asterisk -rx 'dialplan reload'` on both boxes.
 5. Callers can press `1`–`7` at any time during the announcement (barge-in) to jump straight to that channel, or `0`/`*` to repeat the menu.
 
 ### Optional Packet BBS Bulletins (JNOS / BPQ)

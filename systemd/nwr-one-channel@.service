@@ -1,5 +1,5 @@
 [Unit]
-Description=NWR-Pi MVP single-channel capture (%i MHz)
+Description=NWR-Hub MVP single-channel capture (%i MHz)
 After=network.target
 Wants=nwr-samed.service
 

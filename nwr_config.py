@@ -1,4 +1,4 @@
-"""nwr_config.py — Shared YAML config loader for NWR-Pi.
+"""nwr_config.py — Shared YAML config loader for NWR-Hub.
 
 Uses PyYAML (`yaml.safe_load`) when available, and falls back to a minimal
 built-in parser for the flat/two-level YAML subset used by nwr.yaml so every

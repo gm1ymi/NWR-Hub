@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline local validation suite for NWR_SDR.
+"""Offline local validation suite for NWR-Hub.
 
 Validates:
   1. Config generation (separate + IVR, colocated, RTLSDR-Airband libconfig,
@@ -50,8 +50,9 @@ def make_test_yaml(path, deployment="separate", ivr_extension="4900"):
     text = f"""
 office_code: "555"
 deployment: {deployment}
-nwr_pi_host: "nwr-pi.local.mesh"
-nwr_pi_callsign: "NWR-PI"
+nwr_hub_host: "nwr-hub.local.mesh"
+nwr_hub_callsign: "NWR-HUB"
+iax_trunk_name: "nwr-hub"
 pbx_host: "pbx.local.mesh"
 pbx_callsign: "K2AND-PBX"
 iax_secret: "s3cr3t-test"
@@ -127,36 +128,37 @@ class TestConfigGenerator(unittest.TestCase):
         self.assertEqual(moh.count("format=slin"), 7)
         self.assertIn("application=/opt/nwr/feeder/nwr-moh.py --config /opt/nwr/nwr.yaml 162.425", moh)
 
-        with open(os.path.join(out_dir, "extensions_nwr_pi.conf"), encoding="utf-8") as f:
-            ext_pi = f.read()
-        self.assertIn("exten => 5554902,1,NoOp(NWR 162.425 MHz via MeshPhone)", ext_pi)
-        self.assertIn("exten => 5554902,n,MusicOnHold(nwr-162.425)", ext_pi)
-        self.assertIn("exten => 4902,1,Goto(nwr,5554902,1)", ext_pi)
-        self.assertNotIn("exten => _555", ext_pi)
-        self.assertNotIn("ConfBridge", ext_pi)
-        self.assertNotIn("type=user", ext_pi)
-        self.assertIn("[nwr-ivr]", ext_pi)
-        self.assertIn("Background(/var/lib/nwr/sounds/nwr-ivr)", ext_pi)
-        self.assertIn("exten => 4900,1,Goto(nwr,5554900,1)", ext_pi)
-        self.assertIn("exten => 2,1,Goto(nwr,5554902,1)", ext_pi)
-        self.assertIn("exten => 0,1,Goto(s,1)", ext_pi)
+        with open(os.path.join(out_dir, "extensions_nwr_hub.conf"), encoding="utf-8") as f:
+            ext_hub = f.read()
+        self.assertIn("exten => 5554902,1,NoOp(NWR 162.425 MHz via MeshPhone)", ext_hub)
+        self.assertIn("exten => 5554902,n,MusicOnHold(nwr-162.425)", ext_hub)
+        self.assertIn("exten => 4902,1,Goto(nwr,5554902,1)", ext_hub)
+        self.assertNotIn("exten => _555", ext_hub)
+        self.assertNotIn("ConfBridge", ext_hub)
+        self.assertNotIn("type=user", ext_hub)
+        self.assertIn("[nwr-ivr]", ext_hub)
+        self.assertIn("Background(/var/lib/nwr/sounds/nwr-ivr)", ext_hub)
+        self.assertIn("exten => 4900,1,Goto(nwr,5554900,1)", ext_hub)
+        self.assertIn("exten => 2,1,Goto(nwr,5554902,1)", ext_hub)
+        self.assertIn("exten => 0,1,Goto(s,1)", ext_hub)
 
         with open(os.path.join(out_dir, "pbx_nwr_snippets.conf"), encoding="utf-8") as f:
             pbx_snip = f.read()
         self.assertIn("[from-internal-custom]", pbx_snip)
-        self.assertIn("exten => 4902,1,Dial(IAX2/nwr-pi/555${EXTEN})", pbx_snip)
-        self.assertIn("exten => 4900,1,Dial(IAX2/nwr-pi/555${EXTEN})", pbx_snip)
-        self.assertIn("exten => 5554902,1,Dial(IAX2/nwr-pi/${EXTEN})", pbx_snip)
-        self.assertIn("exten => 5554900,1,Dial(IAX2/nwr-pi/${EXTEN})", pbx_snip)
+        self.assertIn("exten => 4902,1,Dial(IAX2/nwr-hub/555${EXTEN})", pbx_snip)
+        self.assertIn("exten => 4900,1,Dial(IAX2/nwr-hub/555${EXTEN})", pbx_snip)
+        self.assertIn("exten => 5554902,1,Dial(IAX2/nwr-hub/${EXTEN})", pbx_snip)
+        self.assertIn("exten => 5554900,1,Dial(IAX2/nwr-hub/${EXTEN})", pbx_snip)
 
         with open(os.path.join(out_dir, "iax_nwr_pbx.conf"), encoding="utf-8") as f:
             iax_pbx = f.read()
-        with open(os.path.join(out_dir, "iax_nwr_pi.conf"), encoding="utf-8") as f:
-            iax_pi = f.read()
+        with open(os.path.join(out_dir, "iax_nwr_hub.conf"), encoding="utf-8") as f:
+            iax_hub = f.read()
+        self.assertIn("[nwr-hub]", iax_pbx)
         self.assertIn("auth=md5", iax_pbx)
         self.assertIn("username=K2AND-PBX", iax_pbx)
-        self.assertIn("[K2AND-PBX]", iax_pi)
-        self.assertIn("context=nwr", iax_pi)
+        self.assertIn("[K2AND-PBX]", iax_hub)
+        self.assertIn("context=nwr", iax_hub)
 
     def test_colocated_generation(self):
         cfg_path = os.path.join(self.tmp, "nwr.yaml")

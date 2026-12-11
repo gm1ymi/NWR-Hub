@@ -1,5 +1,5 @@
 [Unit]
-Description=NWR-Pi 7-channel RTLSDR-Airband NFM capture
+Description=NWR-Hub 7-channel RTLSDR-Airband NFM capture
 After=network.target
 Wants=nwr-samed.service
 
