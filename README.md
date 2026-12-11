@@ -8,6 +8,8 @@ start/expiry notifications via SMTP email and JNOS/BPQ packet BBS (`SB <callsign
 
 ## Quick Start
 
+> For a full walkthrough from a fresh Raspberry Pi 4 through Asterisk, MeshPhone PBX, IVR, SMTP, and JNOS/BPQ setup, see **[`INSTALL.md`](INSTALL.md)**.
+
 ### 1. Fill in `nwr.yaml`
 Edit [`nwr.yaml`](nwr.yaml) — it is the single source of truth for everything in this kit:
 
@@ -114,6 +116,7 @@ sudo systemctl enable --now nwr-airband.service nwr-samed.service
 nwr.yaml                     single config file
 .env.example                 SMTP credentials template (never commit .env)
 generate-config.py           renders RTLSDR-Airband + Asterisk configs into generated/
+INSTALL.md                   complete step-by-step Raspberry Pi 4 installation & test guide
 install.sh                   Raspberry Pi OS installer + DVB-T blacklist + udev rules + smoke tests
 build-asterisk.sh            compiles & enables Asterisk 22 LTS on Pi 4 (Bookworm/Trixie)
 nwr_config.py                shared YAML loader (PyYAML + built-in fallback)

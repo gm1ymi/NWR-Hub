@@ -1,0 +1,336 @@
+# NWR-Hub — Complete Step-by-Step Installation Guide (Raspberry Pi 4)
+
+This guide walks through installing **NWR-Hub** from scratch on a **Raspberry Pi 4** running **Raspberry Pi OS Lite (64-bit, Trixie or Bookworm)** and connecting it to your **MeshPhone PBX**, **SMTP email**, and **JNOS / BPQ packet BBS**.
+
+---
+
+## 1. Hardware Preparation
+
+| Component | Recommendation |
+|---|---|
+| **Raspberry Pi 4** | 2 GB / 4 GB / 8 GB (1 GB works too; build scripts auto-cap compile jobs) |
+| **Power Supply** | Official 5V / 3A USB-C PSU (RTL-SDR draws ~300 mA continuously; weak supplies cause USB brownouts) |
+| **RTL-SDR Dongle** | RTL-SDR Blog V3/V4 or any R820T2/TCXO dongle (TCXO prevents frequency drift across the 7 narrowband channels) |
+| **USB Connection** | Plug into a **black USB 2.0 port** using a short (1–3 ft) shielded USB extension cable — avoids Pi 4 blue USB 3.0 RF noise and keeps the dongle cool |
+| **Antenna** | 19" VHF whip or outdoor 1/4-wave VHF antenna tuned near 162 MHz |
+| **OS** | Raspberry Pi OS Lite **64-bit** (Trixie or Bookworm) |
+
+---
+
+## 2. Clone NWR-Hub and Run the Base Installer
+
+SSH into your Raspberry Pi 4 and run:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y git
+git clone https://github.com/gm1ymi/NWR-Hub.git ~/NWR-Hub
+cd ~/NWR-Hub
+sudo ./install.sh
+```
+
+What `install.sh` does:
+- Installs `rtl-sdr`, `multimon-ng`, `sox`, `alsa-utils`, `espeak-ng`, `python3`, `python3-yaml`, `sqlite3` (and `asterisk` if your OS has an installable apt candidate).
+- Blacklists the Linux DVB-T kernel modules (`dvb_usb_rtl28xxu`, `rtl2832`, `rtl2830`) so they do not claim your RTL-SDR.
+- Installs udev permissions (`/etc/udev/rules.d/20-nwr-rtlsdr.rules`) for the `nwr` service user (`plugdev` group).
+- Creates the `nwr` user and copies the kit into `/opt/nwr`.
+- Installs systemd units (`nwr-airband.service`, `nwr-one-channel@.service`, `nwr-samed.service`) and `/etc/tmpfiles.d/nwr.conf`.
+- Runs the offline validation suite to verify everything locally.
+
+---
+
+## 3. Build RTLSDR-Airband (7-Channel NFM) and Asterisk 22 LTS
+
+### 3a. Build `rtl_airband` with NFM support (~2–3 minutes)
+```bash
+sudo /opt/nwr/capture/build-rtl-airband.sh
+```
+Verify it installed cleanly:
+```bash
+/usr/local/bin/rtl_airband -v
+```
+
+### 3b. Build Asterisk 22 LTS (~10–15 minutes)
+*(Required on Raspberry Pi OS Bookworm and Trixie, where `apt` does not ship an installable `asterisk` package. Skip this step only if `install.sh` installed Asterisk from `apt`.)*
+
+```bash
+sudo /opt/nwr/build-asterisk.sh
+```
+Verify Asterisk is running:
+```bash
+sudo asterisk -rx "core show version"
+```
+
+---
+
+## 4. Plug In the RTL-SDR, Reboot, and Verify Hardware
+
+Plug your RTL-SDR into a **black USB 2.0 port** (via extension cable) and reboot once so the DVB-T kernel blacklist and udev rules take effect:
+
+```bash
+sudo reboot
+```
+
+After rebooting, confirm the `nwr` user can access the dongle cleanly:
+```bash
+sudo -u nwr rtl_test -t
+```
+You should see your R820T/R828D tuner detected without `usb_claim_interface error -6`.
+
+---
+
+## 5. Configure `/opt/nwr/nwr.yaml`
+
+Edit the single master configuration file:
+```bash
+sudo nano /opt/nwr/nwr.yaml
+```
+
+Update these sections for your station:
+
+1. **MeshPhone office code & trunk settings:**
+   ```yaml
+   office_code: "315"                # Your MeshPhone PBX's 3-digit office code
+   deployment: separate              # "separate" (dedicated Pi) or "colocated" (dongle on PBX)
+
+   nwr_hub_host: "nwr-hub.local.mesh"
+   nwr_hub_callsign: "NWR-HUB"
+   iax_trunk_name: "nwr-hub"         # Peer name used in PBX iax_custom.conf & Dial(IAX2/<name>/...)
+   pbx_host: "pbx.local.mesh"        # Your MeshPhone PBX hostname or IP
+   pbx_callsign: "MY-PBX"            # Peer/username for your MeshPhone PBX
+   iax_secret: "REPLACE-WITH-STRONG-SECRET"
+   ```
+
+2. **Seven unused 4-digit extensions** (one per NWR channel) + **optional IVR**:
+   ```yaml
+   extensions:
+     "162.400": "3571"
+     "162.425": "3572"
+     "162.450": "3573"
+     "162.475": "3574"
+     "162.500": "3575"
+     "162.525": "3576"
+     "162.550": "3577"
+
+   ivr_extension: "3570"             # Leave "" to disable IVR
+   ```
+
+3. **Transmitter labels (spoken by IVR) & callsigns (used for Packet BBS `SB <callsign>@WXALRT`):**
+   ```yaml
+   channel_labels:
+     "162.425": "Middleville"
+     "162.450": "Cooperstown"
+     "162.550": "Syracuse"
+
+   channel_callsigns:
+     "162.425": "WXM45"
+     "162.450": "WWH35"
+     "162.550": "WXL31"
+   ```
+
+4. **County FIPS codes & alert notification channels:**
+   ```yaml
+   counties:
+     - "036043"                      # Herkimer County, NY (leading 0 matches partial-county alerts too)
+   events: []                        # Empty = all events
+   notify_on_expiry: true
+
+   email:
+     enabled: true
+
+   bbs:
+     enabled: true                   # Set false until ready to connect to JNOS/BPQ
+     type: "jnos"                    # "jnos" (default) or "bpq"
+     host: "jnos.local.mesh"
+     port: 23                        # 23 for JNOS, typically 8010 for BPQ
+     callsign: "GM1YMI"              # Your BBS login callsign
+     bbs_command: ""                 # "" for JNOS; "BBS" if BPQ lands at node prompt first
+     at_domain: "WXALRT"             # Posts SB WXM45@WXALRT
+     events: []
+     exclude_events: []              # Nothing excluded by default
+     post_on_expiry: true
+   ```
+
+---
+
+## 6. Configure Secrets in `/opt/nwr/.env`
+
+Never put SMTP or BBS passwords in `nwr.yaml`. Copy `.env.example` to `/opt/nwr/.env` and lock down permissions:
+
+```bash
+sudo cp /opt/nwr/.env.example /opt/nwr/.env
+sudo nano /opt/nwr/.env
+sudo chown nwr:nwr /opt/nwr/.env
+sudo chmod 600 /opt/nwr/.env
+```
+
+Fill in:
+- **Email:** `SMTP_HOST`, `SMTP_PORT` (`587` STARTTLS, `465` with `SMTP_SSL=1`, or `25` with `SMTP_STARTTLS=0` for a local relay), `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `ALERT_TO`.
+- **Packet BBS:** `BBS_PASS` (and optionally `BBS_USER` if overriding `bbs.callsign`).
+
+---
+
+## 7. Generate Configs and the Spoken IVR Prompt
+
+Run both generators as the `nwr` user:
+
+```bash
+sudo -u nwr python3 /opt/nwr/generate-config.py
+```
+Confirm there are no remaining placeholder warnings (`XXX` / `XXXX` / `CHANGE-ME`).
+
+If you set `ivr_extension`, generate the spoken 8 kHz Asterisk WAV menu:
+```bash
+sudo -u nwr python3 /opt/nwr/feeder/build-ivr-prompt.py
+```
+This writes `/var/lib/nwr/sounds/nwr-ivr.wav` and prints the spoken text so you can review it.
+
+---
+
+## 8. Install Asterisk Configs on the **NWR-Hub Pi**
+
+Copy the generated files into `/etc/asterisk/`:
+```bash
+sudo cp /opt/nwr/generated/musiconhold_nwr.conf /etc/asterisk/musiconhold_nwr.conf
+sudo cp /opt/nwr/generated/extensions_nwr_hub.conf /etc/asterisk/extensions_nwr.conf
+sudo cp /opt/nwr/generated/iax_nwr_hub.conf /etc/asterisk/iax_nwr.conf
+sudo chown asterisk:asterisk /etc/asterisk/musiconhold_nwr.conf \
+                             /etc/asterisk/extensions_nwr.conf \
+                             /etc/asterisk/iax_nwr.conf
+```
+
+Include them from Asterisk's main config files (if not already present):
+```bash
+echo '#include musiconhold_nwr.conf' | sudo tee -a /etc/asterisk/musiconhold.conf
+echo '#include extensions_nwr.conf'  | sudo tee -a /etc/asterisk/extensions.conf
+echo '#include iax_nwr.conf'         | sudo tee -a /etc/asterisk/iax.conf
+```
+> **Tip:** If `/etc/asterisk/musiconhold.conf` already has a `[general]` section, make sure `cachertclasses=yes` is enabled under it and remove the duplicate `[general]` header from `/etc/asterisk/musiconhold_nwr.conf` (or on a dedicated NWR-Hub Pi, simply replace `/etc/asterisk/musiconhold.conf` with `musiconhold_nwr.conf`).
+
+Reload Asterisk on the NWR-Hub Pi:
+```bash
+sudo asterisk -rx "moh reload"
+sudo asterisk -rx "dialplan reload"
+sudo asterisk -rx "iax2 reload"
+```
+
+---
+
+## 9. Configure Your **MeshPhone PBX** (`deployment: separate`)
+
+Print the two PBX-side files generated on your NWR-Hub Pi:
+```bash
+cat /opt/nwr/generated/iax_nwr_pbx.conf
+cat /opt/nwr/generated/pbx_nwr_snippets.conf
+```
+
+On your **MeshPhone PBX**:
+1. **IAX2 Trunk:** Paste the contents of `iax_nwr_pbx.conf` into `/etc/asterisk/iax_custom.conf`.
+2. **Dialplan Extensions:** Paste the `exten =>` lines from `pbx_nwr_snippets.conf` under **`[from-internal-custom]`** in **`/etc/asterisk/extensions_custom.conf`**.
+   > **Important:** Do **not** put these in `meshphone.conf` — automated MeshPhone routing updates overwrite `meshphone.conf`. Putting both 4-digit and 7-digit rules in `[from-internal-custom]` survives updates and works for both local 4-digit callers and remote 7-digit MeshPhone callers.
+3. **Reload the MeshPhone PBX:**
+   ```bash
+   asterisk -rx "iax2 reload"
+   asterisk -rx "dialplan reload"
+   ```
+4. **Verify the IAX2 trunk is up** (should show `OK` latency):
+   ```bash
+   asterisk -rx "iax2 show peers"
+   ```
+
+---
+
+## 10. Start the Services
+
+### Option A — Quick 1-Channel Bench Test First (Middleville WXM-45, `162.425` MHz)
+```bash
+sudo -u nwr /opt/nwr/capture/nwr-one-channel.sh 162.425
+```
+*(Press `Ctrl-C` when done testing before starting the 7-channel service — only one process can own the RTL-SDR at a time.)*
+
+### Option B — Full 7-Channel Production Services
+```bash
+sudo systemctl enable --now nwr-airband.service nwr-samed.service
+```
+
+Check live status and logs:
+```bash
+systemctl status nwr-airband.service nwr-samed.service
+journalctl -u nwr-airband -u nwr-samed -f
+```
+
+---
+
+## 11. End-to-End Verification Tests
+
+1. **Test Local Audio on the Pi (optional):**
+   ```bash
+   python3 /opt/nwr/feeder/nwr-moh.py --config /opt/nwr/nwr.yaml 162.425 \
+     | aplay -f S16_LE -r 8000 -c 1
+   ```
+
+2. **Test Phone Extensions & IVR from a MeshPhone Phone:**
+   - Dial your 4-digit `162.425` extension (e.g., `3572`) locally → should hear Middleville **WXM-45**.
+   - Dial the 7-digit number (e.g., `3153572`) → should hear the exact same live broadcast.
+   - Dial your IVR extension (e.g., `3570`) → should hear the spoken channel menu and switch immediately when pressing `1`–`7` (or `0`/`*` to repeat).
+
+3. **Test SMTP Email:**
+   ```bash
+   # Dry run first:
+   sudo -u nwr python3 /opt/nwr/alertd/nwr-mailer.py \
+     --event RWT --areas 036043 --station KALY/NWS --freq 162.425 \
+     --raw "ZCZC-WXR-RWT-036043+0030-3421800-KALY/NWS-" \
+     --config /opt/nwr/nwr.yaml --test
+
+   # Real send (remove --test):
+   sudo -u nwr python3 /opt/nwr/alertd/nwr-mailer.py \
+     --event RWT --areas 036043 --station KALY/NWS --freq 162.425 \
+     --raw "ZCZC-WXR-RWT-036043+0030-3421800-KALY/NWS-" \
+     --config /opt/nwr/nwr.yaml
+   ```
+
+4. **Test JNOS / BPQ Packet BBS Bulletin (`SB WXM45@WXALRT`):**
+   ```bash
+   # Dry run first:
+   sudo -u nwr python3 /opt/nwr/alertd/nwr-bbs.py \
+     --event RWT --areas 036043 --station KALY/NWS --freq 162.425 \
+     --raw "ZCZC-WXR-RWT-036043+0030-3421800-KALY/NWS-" \
+     --config /opt/nwr/nwr.yaml --test
+
+   # Live post to JNOS/BPQ (remove --test):
+   sudo -u nwr python3 /opt/nwr/alertd/nwr-bbs.py \
+     --event RWT --areas 036043 --station KALY/NWS --freq 162.425 \
+     --raw "ZCZC-WXR-RWT-036043+0030-3421800-KALY/NWS-" \
+     --config /opt/nwr/nwr.yaml
+   ```
+
+5. **Live Over-the-Air SAME Test:**
+   Wait for Wednesday's NWS Required Weekly Test (`RWT`). Decoded headers are logged to `/var/lib/nwr/same.log` and stored in `/var/lib/nwr/alerts.db`, and matching alerts trigger email + JNOS/BPQ bulletins automatically.
+
+---
+
+## 12. Updating Later (Without Overwriting Your Configs)
+
+```bash
+cd ~/NWR-Hub
+git pull
+sudo cp -r capture feeder samed alertd tests generate-config.py nwr_config.py /opt/nwr/
+sudo chown -R nwr:nwr /opt/nwr
+sudo chmod +x /opt/nwr/generate-config.py /opt/nwr/capture/*.sh /opt/nwr/capture/udp-send.py \
+              /opt/nwr/feeder/*.py /opt/nwr/samed/*.py /opt/nwr/alertd/*.py
+sudo systemctl restart nwr-airband.service nwr-samed.service
+```
+*(Your `/opt/nwr/nwr.yaml` and `/opt/nwr/.env` remain untouched.)*
+
+---
+
+## 13. Quick Troubleshooting
+
+| Symptom | What to Check |
+|---|---|
+| `usb_claim_interface error -6` | Reboot after `install.sh` (or run `sudo rmmod dvb_usb_rtl28xxu`), ensure `nwr-one-channel.sh` isn't also running alongside `nwr-airband.service`. |
+| `iax2 show peers` shows `UNREACHABLE` | Verify `nwr_hub_host`/`pbx_host` DNS or IP reachability, UDP port `4569` open between boxes, and identical `iax_secret` + `pbx_callsign` on both sides. |
+| 7-digit works, 4-digit is silent | Confirm your 4-digit `exten =>` rules are under `[from-internal-custom]` in `/etc/asterisk/extensions_custom.conf` on the MeshPhone PBX and run `asterisk -rx "dialplan show <ext>@from-internal"`. |
+| Call connects but hears silence | Watch `sudo asterisk -rvvv` on the NWR-Hub Pi, confirm `nwr-airband.service` is running, and verify `asterisk -rx "moh show classes"` lists `nwr-162.425`. |
+| IVR plays digits instead of full voice menu | Run `sudo -u nwr python3 /opt/nwr/feeder/build-ivr-prompt.py` and verify `/var/lib/nwr/sounds/nwr-ivr.wav` is readable (`chmod 644`). |
+| JNOS/BPQ post times out | Run `nwr-bbs.py` manually without `--test` to see the exact prompt text where it waited; verify `host`, `port` (`23` JNOS / `8010` BPQ), `bbs_command`, and `BBS_PASS` in `/opt/nwr/.env`. |
