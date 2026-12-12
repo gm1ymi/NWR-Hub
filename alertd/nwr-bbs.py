@@ -34,6 +34,7 @@ from nwr_format import (
     load_env,
     resolve_bbs_recipient,
     resolve_extension,
+    resolve_host_attribution,
 )
 
 # Telnet protocol bytes (RFC 854)
@@ -273,6 +274,7 @@ def main():
     )
 
     extension = args.extension or resolve_extension(args.freq, cfg)
+    host_callsign, info_email = resolve_host_attribution(cfg)
     subject, body = build_alert_message(
         kind=args.kind,
         event=args.event,
@@ -284,6 +286,8 @@ def main():
         issue_utc=args.issue_utc,
         expires_utc=args.expires_utc,
         purge=args.purge,
+        host_callsign=host_callsign,
+        info_email=info_email,
         county_names=county_names,
         ascii_mode=True,
         max_subject=60,

@@ -34,11 +34,13 @@ from nwr_format import (
     load_county_names,
     load_env,
     resolve_extension,
+    resolve_host_attribution,
 )
 
 
 def build_message(args, county_names, cfg=None):
     extension = args.extension or resolve_extension(args.freq, cfg)
+    host_callsign, info_email = resolve_host_attribution(cfg)
     return build_alert_message(
         kind=args.kind,
         event=args.event,
@@ -50,6 +52,8 @@ def build_message(args, county_names, cfg=None):
         issue_utc=args.issue_utc,
         expires_utc=args.expires_utc,
         purge=args.purge,
+        host_callsign=host_callsign,
+        info_email=info_email,
         county_names=county_names,
         ascii_mode=False,
     )

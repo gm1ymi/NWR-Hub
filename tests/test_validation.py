@@ -90,6 +90,8 @@ counties:
   - "036043"
 events: []
 notify_on_expiry: true
+host_callsign: "N0CALL"
+info_email: "n0call@example.com"
 data_dir: "/var/lib/nwr"
 install_dir: "/opt/nwr"
 """
@@ -456,6 +458,10 @@ class TestSameParserAndMailer(unittest.TestCase):
         self.assertIn("[NWR EXPIRED] Tornado Warning", received[0])
         self.assertIn("Herkimer County, NY (036043)", received[0])
         self.assertIn("Listen live on MeshPhone: dial 555-4902 (4902 locally)", received[0])
+        self.assertIn("Disclaimer: Timeliness of this alert cannot be guaranteed", received[0])
+        self.assertIn("Powered by NWR-Hub - https://github.com/gm1ymi/NWR-Hub", received[0])
+        self.assertIn("This NOAA WX receiver hosted by N0CALL", received[0])
+        self.assertIn("More info: n0call@example.com", received[0])
 
 
 class TestPacketBBS(unittest.TestCase):
@@ -644,6 +650,10 @@ class TestPacketBBS(unittest.TestCase):
         self.assertIn("Tornado Warning", items["subject"])
         self.assertIn("Herkimer County, NY (036043)", items["body"])
         self.assertIn("Listen live on MeshPhone: dial 555-4902 (4902 locally)", items["body"])
+        self.assertIn("Disclaimer: Timeliness of this alert cannot be guaranteed", items["body"])
+        self.assertIn("Powered by NWR-Hub - https://github.com/gm1ymi/NWR-Hub", items["body"])
+        self.assertIn("This NOAA WX receiver hosted by N0CALL", items["body"])
+        self.assertIn("More info: n0call@example.com", items["body"])
         self.assertEqual(items["bye"], "B")
         # Verified Telnet IAC replies (DONT 1, WONT 3) were sent back to JNOS
         self.assertEqual(bytes(iac_replies), bytes([255, 254, 1, 255, 252, 3]))

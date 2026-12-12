@@ -137,6 +137,10 @@ Update these sections for your station (values below are examples — replace wi
    events: []                        # Empty = all events
    notify_on_expiry: true
 
+   # Station attribution shown in the disclaimer footer of email and packet alerts
+   host_callsign: "N0CALL"           # Your callsign
+   info_email: "n0call@example.com"  # Public contact email (leave "" to omit)
+
    email:
      enabled: true
 

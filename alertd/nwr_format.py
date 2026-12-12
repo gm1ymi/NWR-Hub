@@ -209,6 +209,17 @@ def resolve_extension(freq: str, cfg: dict) -> str:
     return ""
 
 
+def resolve_host_attribution(cfg: dict):
+    """Return (host_callsign, info_email) for the alert disclaimer footer."""
+    cfg = cfg or {}
+    bbs_cfg = cfg.get("bbs", {}) or {}
+    callsign = str(
+        cfg.get("host_callsign") or bbs_cfg.get("callsign") or ""
+    ).strip()
+    info_email = str(cfg.get("info_email") or "").strip()
+    return callsign, info_email
+
+
 def to_ascii(text: str) -> str:
     """Convert UTF-8 alert text to clean 7-bit ASCII for packet radio BBSes."""
     text = text.replace("\u2014", "-").replace("\u2013", "-")
@@ -229,6 +240,8 @@ def build_alert_message(
     issue_utc="",
     expires_utc="",
     purge="",
+    host_callsign="",
+    info_email="",
     county_names=None,
     ascii_mode=False,
     max_subject=0,
@@ -260,6 +273,24 @@ def build_alert_message(
     if extension:
         lines.append("")
         lines.append(f"Listen live on MeshPhone: dial {extension}")
+
+    lines += [
+        "",
+        "----------",
+        "Disclaimer: Timeliness of this alert cannot be guaranteed, due to the",
+        "store-and-forward processes used in message forwarding. Timeliness can",
+        "only be guaranteed through direct reception of the Over The Air signal",
+        "from the NOAA Weather Radio transmitter. These alerts via Mesh networking",
+        "or packet radio should not be relied upon for the safety of life or",
+        "property.",
+        "----------",
+        "Powered by NWR-Hub - https://github.com/gm1ymi/NWR-Hub",
+    ]
+    if host_callsign:
+        lines.append(f"This NOAA WX receiver hosted by {host_callsign}")
+    if info_email:
+        lines.append(f"More info: {info_email}")
+    lines.append("----------")
 
     if ascii_mode:
         subject = to_ascii(subject)

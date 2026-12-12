@@ -98,6 +98,10 @@ notify_on_expiry: true
 
 # Notification channels — email and packet BBS run independently so an
 # internet/SMTP outage never blocks local JNOS/BPQ bulletin delivery.
+# Station attribution printed in the disclaimer footer of every alert:
+host_callsign: "N0CALL"          # Your callsign (falls back to bbs.callsign if blank)
+info_email: "n0call@example.com" # Contact email shown in alert footers (leave "" to omit)
+
 email:
   enabled: true
 
