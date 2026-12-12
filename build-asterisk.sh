@@ -45,25 +45,53 @@ make install
 if [ ! -f /etc/asterisk/asterisk.conf ]; then
     make samples
 fi
-make config
 ldconfig
 
-# Create asterisk service user and set permissions
-id asterisk >/dev/null 2>&1 || useradd -r -m -d /var/lib/asterisk -s /usr/sbin/nologin asterisk
-chown -R asterisk:asterisk /etc/asterisk /var/lib/asterisk /var/log/asterisk /var/spool/asterisk /var/run/asterisk 2>/dev/null || true
+# Create asterisk service user and ensure runtime/state directories are owned by it
+id asterisk >/dev/null 2>&1 || useradd -r -M -d /var/lib/asterisk -s /usr/sbin/nologin asterisk
+mkdir -p /etc/asterisk /var/lib/asterisk /var/log/asterisk /var/spool/asterisk /run/asterisk
+chown -R asterisk:asterisk /etc/asterisk /var/lib/asterisk /var/log/asterisk /var/spool/asterisk /run/asterisk
 
 # Configure Asterisk to run as user/group asterisk
-if [ -f /etc/default/asterisk ]; then
-    sed -i 's/^#\?AST_USER=.*/AST_USER="asterisk"/' /etc/default/asterisk
-    sed -i 's/^#\?AST_GROUP=.*/AST_GROUP="asterisk"/' /etc/default/asterisk
-fi
 if [ -f /etc/asterisk/asterisk.conf ]; then
     sed -i 's/^;runuser =.*/runuser = asterisk/' /etc/asterisk/asterisk.conf
     sed -i 's/^;rungroup =.*/rungroup = asterisk/' /etc/asterisk/asterisk.conf
 fi
 
+# Remove legacy SysV init script if present and install a clean native systemd unit
+rm -f /etc/init.d/asterisk
+cat >/etc/systemd/system/asterisk.service <<'EOF'
+[Unit]
+Description=Asterisk PBX
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=asterisk
+Group=asterisk
+RuntimeDirectory=asterisk
+RuntimeDirectoryMode=0755
+ExecStart=/usr/sbin/asterisk -f -C /etc/asterisk/asterisk.conf
+ExecReload=/usr/sbin/asterisk -rx 'core reload'
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
 systemctl daemon-reload
 systemctl enable --now asterisk
+
+# Wait up to 15s for Asterisk to load modules and open asterisk.ctl
+for _ in $(seq 1 15); do
+    if [ -S /var/run/asterisk/asterisk.ctl ]; then
+        break
+    fi
+    sleep 1
+done
 
 echo
 echo "Asterisk installed and running:"
