@@ -228,16 +228,19 @@ class SameProcessor:
             self.db.close()
 
     def _lookup_extension(self, freq):
-        if not freq:
-            return ""
-        exts = self.cfg.get("extensions", {}) or {}
-        ext = str(exts.get(freq, "") or "").strip()
-        if not ext or ext == "XXXX":
-            return ""
         office = str(self.cfg.get("office_code", "") or "").strip()
-        if office and office != "XXX":
-            return f"{office}{ext} (local {ext})"
-        return ext
+        has_office = bool(office and office != "XXX")
+        if freq:
+            exts = self.cfg.get("extensions", {}) or {}
+            ext = str(exts.get(str(freq).strip(), "") or "").strip()
+            if ext and ext != "XXXX":
+                return f"{office}-{ext} ({ext} locally)" if has_office else ext
+        ivr = str(self.cfg.get("ivr_extension", "") or "").strip()
+        if ivr and ivr != "XXXX":
+            if has_office:
+                return f"{office}-{ivr} (NWR channel menu)"
+            return f"{ivr} (NWR channel menu)"
+        return ""
 
     def _dispatch_cmd(self, cmd):
         if self.sync_mail:

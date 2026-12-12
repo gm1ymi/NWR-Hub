@@ -360,7 +360,8 @@ class TestSameParserAndMailer(unittest.TestCase):
         self.assertEqual(out.count("dup (2nd/3rd copy):"), 2)
         self.assertIn("Subject: [NWR] Required Weekly Test — Herkimer County, NY (036043)", out)
         self.assertIn("Subject: [NWR] Severe Thunderstorm Warning — N Herkimer County, NY (236043)", out)
-        self.assertIn("Listen live on MeshPhone: dial 5554902 (local 4902)", out)
+        self.assertIn("Listen live on MeshPhone: dial 555-4902 (4902 locally)", out)
+        self.assertNotIn("see nwr.yaml", out)
         self.assertIn("-> outside filter, logged only", out)
         self.assertNotIn("Flash Flood Warning", out)
 
@@ -420,6 +421,7 @@ class TestSameParserAndMailer(unittest.TestCase):
                 f'ALERT_TO="alerts@local.mesh"\n'
             )
 
+        # Standalone nwr-mailer.py resolves extension from nwr.yaml without --extension
         res = subprocess.run(
             [
                 sys.executable,
@@ -434,8 +436,6 @@ class TestSameParserAndMailer(unittest.TestCase):
                 "KALY/NWS",
                 "--freq",
                 "162.425",
-                "--extension",
-                "5554902 (local 4902)",
                 "--raw",
                 "ZCZC-WXR-TOR-036043+0030-3421800-KALY/NWS-",
                 "--config",
@@ -455,7 +455,7 @@ class TestSameParserAndMailer(unittest.TestCase):
         self.assertEqual(len(received), 1)
         self.assertIn("[NWR EXPIRED] Tornado Warning", received[0])
         self.assertIn("Herkimer County, NY (036043)", received[0])
-        self.assertIn("5554902 (local 4902)", received[0])
+        self.assertIn("Listen live on MeshPhone: dial 555-4902 (4902 locally)", received[0])
 
 
 class TestPacketBBS(unittest.TestCase):
@@ -494,6 +494,23 @@ class TestPacketBBS(unittest.TestCase):
         self.assertNotIn("\u2014", subj)
         for line in body.splitlines():
             self.assertLessEqual(len(line), 78)
+
+        # Extension resolution: channel -> IVR fallback -> omitted when unconfigured
+        self.assertEqual(fmt_mod.resolve_extension("162.425", cfg), "555-4902 (4902 locally)")
+        self.assertEqual(fmt_mod.resolve_extension("", cfg), "555-4900 (NWR channel menu)")
+        self.assertEqual(fmt_mod.resolve_extension("162.425", {"office_code": "XXX", "extensions": {"162.425": "XXXX"}}), "")
+
+        _, body_no_ext = fmt_mod.build_alert_message(
+            kind="start",
+            event="RWT",
+            areas="036043",
+            station="KALY/NWS",
+            raw="ZCZC-WXR-RWT-036043+0030-3421800-KALY/NWS-",
+            extension="",
+            ascii_mode=True,
+        )
+        self.assertNotIn("nwr.yaml", body_no_ext)
+        self.assertNotIn("MeshPhone", body_no_ext)
 
         # /EX escaping in body lines
         escaped = bbs_mod.escape_body_lines("hello\n/EX\n/ex sneaky\nnormal\n")
@@ -603,8 +620,6 @@ class TestPacketBBS(unittest.TestCase):
                     "KALY/NWS",
                     "--freq",
                     "162.425",
-                    "--extension",
-                    "3153572 (local 3572)",
                     "--raw",
                     "ZCZC-WXR-TOR-036043+0030-3421800-KALY/NWS-",
                     "--config",
@@ -628,7 +643,7 @@ class TestPacketBBS(unittest.TestCase):
         self.assertEqual(items["cmd"], "SB WXM45@WXALRT")
         self.assertIn("Tornado Warning", items["subject"])
         self.assertIn("Herkimer County, NY (036043)", items["body"])
-        self.assertIn("3153572 (local 3572)", items["body"])
+        self.assertIn("Listen live on MeshPhone: dial 555-4902 (4902 locally)", items["body"])
         self.assertEqual(items["bye"], "B")
         # Verified Telnet IAC replies (DONT 1, WONT 3) were sent back to JNOS
         self.assertEqual(bytes(iac_replies), bytes([255, 254, 1, 255, 252, 3]))

@@ -33,6 +33,7 @@ from nwr_format import (
     load_county_names,
     load_env,
     resolve_bbs_recipient,
+    resolve_extension,
 )
 
 # Telnet protocol bytes (RFC 854)
@@ -271,6 +272,7 @@ def main():
         else str(bbs_cfg.get("at_domain", "WXALRT")).strip().upper()
     )
 
+    extension = args.extension or resolve_extension(args.freq, cfg)
     subject, body = build_alert_message(
         kind=args.kind,
         event=args.event,
@@ -278,7 +280,7 @@ def main():
         station=args.station,
         raw=args.raw,
         freq=args.freq,
-        extension=args.extension,
+        extension=extension,
         issue_utc=args.issue_utc,
         expires_utc=args.expires_utc,
         purge=args.purge,

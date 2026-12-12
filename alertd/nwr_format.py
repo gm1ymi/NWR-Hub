@@ -181,6 +181,34 @@ def resolve_bbs_recipient(freq: str, station: str, cfg: dict) -> str:
     return fallback or "NWR"
 
 
+def resolve_extension(freq: str, cfg: dict) -> str:
+    """Resolve the MeshPhone dial string from nwr.yaml for a channel frequency.
+
+    Returns e.g. "315-3572 (3572 locally)" when office_code and extensions[freq]
+    are configured, falling back to the IVR extension ("315-3570 (NWR channel menu)")
+    if freq is unmapped, or "" if no extensions are configured yet.
+    """
+    cfg = cfg or {}
+    office = str(cfg.get("office_code", "") or "").strip()
+    has_office = bool(office and office != "XXX")
+
+    if freq:
+        exts = cfg.get("extensions", {}) or {}
+        ext = str(exts.get(str(freq).strip(), "") or "").strip()
+        if ext and ext != "XXXX":
+            if has_office:
+                return f"{office}-{ext} ({ext} locally)"
+            return ext
+
+    ivr = str(cfg.get("ivr_extension", "") or "").strip()
+    if ivr and ivr != "XXXX":
+        if has_office:
+            return f"{office}-{ivr} (NWR channel menu)"
+        return f"{ivr} (NWR channel menu)"
+
+    return ""
+
+
 def to_ascii(text: str) -> str:
     """Convert UTF-8 alert text to clean 7-bit ASCII for packet radio BBSes."""
     text = text.replace("\u2014", "-").replace("\u2013", "-")
@@ -229,11 +257,9 @@ def build_alert_message(
     if purge:
         lines.append(f"Duration (HHMM): +{purge}")
     lines.append(f"SAME header:     {raw}")
-    lines.append("")
     if extension:
+        lines.append("")
         lines.append(f"Listen live on MeshPhone: dial {extension}")
-    else:
-        lines.append(f"Listen live on MeshPhone {dash} see nwr.yaml for your channel extension.")
 
     if ascii_mode:
         subject = to_ascii(subject)

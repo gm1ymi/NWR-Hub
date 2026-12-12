@@ -21,7 +21,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
+from nwr_config import load_yaml
 from nwr_format import (
     DEFAULT_COUNTY_NAMES,
     EVENT_NAMES,
@@ -30,10 +33,12 @@ from nwr_format import (
     format_areas,
     load_county_names,
     load_env,
+    resolve_extension,
 )
 
 
-def build_message(args, county_names):
+def build_message(args, county_names, cfg=None):
+    extension = args.extension or resolve_extension(args.freq, cfg)
     return build_alert_message(
         kind=args.kind,
         event=args.event,
@@ -41,7 +46,7 @@ def build_message(args, county_names):
         station=args.station,
         raw=args.raw,
         freq=args.freq,
-        extension=args.extension,
+        extension=extension,
         issue_utc=args.issue_utc,
         expires_utc=args.expires_utc,
         purge=args.purge,
@@ -97,8 +102,9 @@ def main():
     args = ap.parse_args()
 
     load_env(args.env)
+    cfg = load_yaml(args.config) if args.config else {}
     county_names = load_county_names(args.config)
-    subject, body = build_message(args, county_names)
+    subject, body = build_message(args, county_names, cfg=cfg)
 
     if args.test:
         print(f"Subject: {subject}\n\n{body}")
