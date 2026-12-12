@@ -42,8 +42,15 @@ udevadm trigger 2>/dev/null || true
 id nwr >/dev/null 2>&1 || useradd -r -m -G audio,plugdev,dialout nwr
 mkdir -p /opt/nwr /var/lib/nwr /run/nwr
 
-cp -r capture feeder samed alertd tests generate-config.py nwr_config.py build-asterisk.sh nwr.yaml .env.example README.md /opt/nwr/
+cp -r capture feeder samed alertd tests generate-config.py nwr_config.py build-asterisk.sh install.sh .env.example README.md INSTALL.md /opt/nwr/
+if [ ! -f /opt/nwr/nwr.yaml ]; then
+    cp nwr.yaml /opt/nwr/nwr.yaml
+else
+    cp nwr.yaml /opt/nwr/nwr.yaml.example
+    echo "NOTE: Existing /opt/nwr/nwr.yaml preserved (new template saved to /opt/nwr/nwr.yaml.example)."
+fi
 chmod +x \
+    /opt/nwr/install.sh \
     /opt/nwr/generate-config.py \
     /opt/nwr/build-asterisk.sh \
     /opt/nwr/capture/nwr-one-channel.sh \

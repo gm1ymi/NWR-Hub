@@ -183,14 +183,14 @@ class TestConfigGenerator(unittest.TestCase):
         self.assertIn("Press 3 for 162 point 450, Cooperstown.", text)
         self.assertIn("Press 0 to repeat this menu.", text)
 
-    def test_default_nwr_yaml_parses_cleanly(self):
+    def test_nwr_yaml_parses_cleanly(self):
         cfg = gen_mod.load_yaml(os.path.join(ROOT, "nwr.yaml"))
-        self.assertEqual(cfg["mvp_frequency"], "162.425")
-        self.assertEqual(cfg["sdr"]["squelch_threshold"], -120)
-        self.assertEqual(cfg["audio"]["moh_base_port"], 16400)
-        self.assertEqual(cfg["counties"], ["036043"])
-        self.assertEqual(cfg["events"], [])
-        self.assertTrue(cfg["notify_on_expiry"])
+        self.assertIn(str(cfg["mvp_frequency"]), gen_mod.FREQS)
+        self.assertIsInstance(cfg["sdr"], dict)
+        self.assertIsInstance(cfg["audio"], dict)
+        self.assertIsInstance(cfg["extensions"], dict)
+        self.assertIsInstance(cfg["counties"], list)
+        self.assertIsInstance(cfg["events"], list)
 
 
 class TestAudioDSPAndUDP(unittest.TestCase):
