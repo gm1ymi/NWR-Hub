@@ -54,7 +54,7 @@ nwr_hub_host: "nwr-hub.local.mesh"
 nwr_hub_callsign: "NWR-HUB"
 iax_trunk_name: "nwr-hub"
 pbx_host: "pbx.local.mesh"
-pbx_callsign: "K2AND-PBX"
+pbx_callsign: "N0CALL-PBX"
 iax_secret: "s3cr3t-test"
 extensions:
   "162.400": "4901"
@@ -156,8 +156,8 @@ class TestConfigGenerator(unittest.TestCase):
             iax_hub = f.read()
         self.assertIn("[nwr-hub]", iax_pbx)
         self.assertIn("auth=md5", iax_pbx)
-        self.assertIn("username=K2AND-PBX", iax_pbx)
-        self.assertIn("[K2AND-PBX]", iax_hub)
+        self.assertIn("username=N0CALL-PBX", iax_pbx)
+        self.assertIn("[N0CALL-PBX]", iax_hub)
         self.assertIn("context=nwr", iax_hub)
 
     def test_colocated_generation(self):
@@ -417,7 +417,7 @@ class TestSameParserAndMailer(unittest.TestCase):
                 f"SMTP_USER=\n"
                 f"SMTP_PASS=\n"
                 f"SMTP_FROM='nwr@local.mesh'\n"
-                f'ALERT_TO="andrew@local.mesh"\n'
+                f'ALERT_TO="alerts@local.mesh"\n'
             )
 
         res = subprocess.run(
@@ -539,7 +539,7 @@ class TestPacketBBS(unittest.TestCase):
                     conn.sendall(b"Password: ")
                     pw, rem = read_line(conn, rem)
                     transcript.append(("pass", pw))
-                    conn.sendall(b"Welcome to JNOS BBS\r\nArea: gm1ymi (#1) > ")
+                    conn.sendall(b"Welcome to JNOS BBS\r\nArea: n0call (#1) > ")
                     cmd, rem = read_line(conn, rem)
                     transcript.append(("cmd", cmd))
                     conn.sendall(b"Subject: ")
@@ -553,10 +553,10 @@ class TestPacketBBS(unittest.TestCase):
                     conn.sendall(b"Password:")
                     pw, rem = read_line(conn, rem)
                     transcript.append(("pass", pw))
-                    conn.sendall(b"Connected to K2AND-7 Node)\r\n")
+                    conn.sendall(b"Connected to N0CALL-7 Node)\r\n")
                     node_cmd, rem = read_line(conn, rem)
                     transcript.append(("node_cmd", node_cmd))
-                    conn.sendall(b"[BPQ-6.0.24]\r\nde K2AND-1>")
+                    conn.sendall(b"[BPQ-6.0.24]\r\nde N0CALL-1>")
                     cmd, rem = read_line(conn, rem)
                     transcript.append(("cmd", cmd))
                     conn.sendall(b"Enter Title (only): ")
@@ -571,7 +571,7 @@ class TestPacketBBS(unittest.TestCase):
                         break
                     body_lines.append(line)
                 transcript.append(("body", "\n".join(body_lines)))
-                conn.sendall(b"Message: 42 Saved\r\nArea: gm1ymi (#1) > ")
+                conn.sendall(b"Message: 42 Saved\r\nArea: n0call (#1) > ")
                 bye, rem = read_line(conn, rem)
                 transcript.append(("bye", bye))
 
@@ -583,7 +583,7 @@ class TestPacketBBS(unittest.TestCase):
         srv, port, t, transcript, iac_replies = self._run_mock_bbs("jnos")
         env_path = os.path.join(self.tmp, ".env")
         with open(env_path, "w", encoding="utf-8") as f:
-            f.write("BBS_USER=GM1YMI\nBBS_PASS=jnos-secret\n")
+            f.write("BBS_USER=N0CALL\nBBS_PASS=jnos-secret\n")
         try:
             res = subprocess.run(
                 [
@@ -623,7 +623,7 @@ class TestPacketBBS(unittest.TestCase):
             srv.close()
 
         items = dict(transcript)
-        self.assertEqual(items["user"], "GM1YMI")
+        self.assertEqual(items["user"], "N0CALL")
         self.assertEqual(items["pass"], "jnos-secret")
         self.assertEqual(items["cmd"], "SB WXM45@WXALRT")
         self.assertIn("Tornado Warning", items["subject"])
@@ -640,7 +640,7 @@ class TestPacketBBS(unittest.TestCase):
                 bbs_type="bpq",
                 host="127.0.0.1",
                 port=port,
-                callsign="GM1YMI",
+                callsign="N0CALL",
                 password="bpq-secret",
                 to_addr="WXM45",
                 at_domain="WXALRT",
@@ -654,7 +654,7 @@ class TestPacketBBS(unittest.TestCase):
             srv.close()
 
         items = dict(transcript)
-        self.assertEqual(items["user"], "GM1YMI")
+        self.assertEqual(items["user"], "N0CALL")
         self.assertEqual(items["pass"], "bpq-secret")
         self.assertEqual(items["node_cmd"], "BBS")
         self.assertEqual(items["cmd"], "SB WXM45@WXALRT")
@@ -665,7 +665,7 @@ class TestPacketBBS(unittest.TestCase):
             f.write(
                 "\nemail:\n  enabled: true\n"
                 "bbs:\n  enabled: true\n  type: jnos\n  host: 127.0.0.1\n  port: 23\n"
-                "  callsign: GM1YMI\n  at_domain: WXALRT\n  exclude_events: []\n  post_on_expiry: true\n"
+                "  callsign: N0CALL\n  at_domain: WXALRT\n  exclude_events: []\n  post_on_expiry: true\n"
             )
         db_path = os.path.join(self.tmp, "both.db")
         res = subprocess.run(

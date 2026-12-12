@@ -77,9 +77,8 @@ audio:
   udp_sample_rate: 16000
   udp_format: "f32le"
 
-# MVP channel — bench-test this channel first.
-# For Little Falls / Herkimer County this is Middleville WXM-45 on 162.425 MHz
-# (Albany WXL-34 on 162.550 MHz has been out of service since 23 June 2026).
+# MVP channel — set to the strongest local NWR channel to bench-test first
+# (look up transmitters for your area at https://www.weather.gov/nwr).
 mvp_frequency: "162.425"
 
 # Channels to run SAME decoding (sox + multimon-ng) on.
@@ -87,12 +86,13 @@ mvp_frequency: "162.425"
 # channels (e.g. ["162.425", "162.450", "162.550"]) to save CPU/heat.
 same_frequencies: []
 
-# SAME alert filter: 6-digit FIPS codes (PSSCCC) to email about.
+# SAME alert filter: 6-digit FIPS codes (PSSCCC) for your county/counties
+# (look up your county codes at https://www.weather.gov/nwr).
 # Using leading "0" (whole county) automatically matches partial-county subdivisions (1..9).
 # Nationwide alerts (000000) always match.
 # Event types: empty [] = all events; or restrict e.g. ["TOR", "SVR", "FFW", "WSW", "RWT"].
 counties:
-  - "036043"   # Herkimer County, NY
+  - "036043"   # Example: Herkimer County, NY — replace with your 6-digit FIPS code(s)
 events: []
 notify_on_expiry: true
 
@@ -109,7 +109,7 @@ bbs:
   type: "jnos"             # "jnos" (default) or "bpq"
   host: "jnos.local.mesh"
   port: 23                 # 23 for JNOS, typically 8010 for BPQ
-  callsign: "GM1YMI"       # login callsign (can also override with BBS_USER in .env)
+  callsign: "N0CALL"       # login callsign (can also override with BBS_USER in .env)
   bbs_command: ""          # "" for JNOS; set "BBS" if BPQ lands at node prompt first
   at_domain: "WXALRT"      # bulletin @distribution (e.g. WXALRT or WXALRT.NY.USA.NOAM)
   events: []               # empty = inherit top-level events filter

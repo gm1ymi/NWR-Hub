@@ -86,18 +86,18 @@ Edit the single master configuration file:
 sudo nano /opt/nwr/nwr.yaml
 ```
 
-Update these sections for your station:
+Update these sections for your station (values below are examples — replace with your own office code, extensions, transmitters, and county FIPS codes from https://www.weather.gov/nwr):
 
 1. **MeshPhone office code & trunk settings:**
    ```yaml
-   office_code: "315"                # Your MeshPhone PBX's 3-digit office code
+   office_code: "315"                # Example: your MeshPhone PBX's 3-digit office code
    deployment: separate              # "separate" (dedicated Pi) or "colocated" (dongle on PBX)
 
    nwr_hub_host: "nwr-hub.local.mesh"
    nwr_hub_callsign: "NWR-HUB"
    iax_trunk_name: "nwr-hub"         # Peer name used in PBX iax_custom.conf & Dial(IAX2/<name>/...)
    pbx_host: "pbx.local.mesh"        # Your MeshPhone PBX hostname or IP
-   pbx_callsign: "MY-PBX"            # Peer/username for your MeshPhone PBX
+   pbx_callsign: "N0CALL-PBX"        # Peer/username for your MeshPhone PBX
    iax_secret: "REPLACE-WITH-STRONG-SECRET"
    ```
 
@@ -117,6 +117,7 @@ Update these sections for your station:
 
 3. **Transmitter labels (spoken by IVR) & callsigns (used for Packet BBS `SB <callsign>@WXALRT`):**
    ```yaml
+   # Example NWS transmitters — replace with the stations audible at your location
    channel_labels:
      "162.425": "Middleville"
      "162.450": "Cooperstown"
@@ -130,8 +131,9 @@ Update these sections for your station:
 
 4. **County FIPS codes & alert notification channels:**
    ```yaml
+   # Look up your 6-digit SAME/FIPS county codes at https://www.weather.gov/nwr
    counties:
-     - "036043"                      # Herkimer County, NY (leading 0 matches partial-county alerts too)
+     - "036043"                      # Example: leading 0 matches partial-county alerts too
    events: []                        # Empty = all events
    notify_on_expiry: true
 
@@ -143,9 +145,9 @@ Update these sections for your station:
      type: "jnos"                    # "jnos" (default) or "bpq"
      host: "jnos.local.mesh"
      port: 23                        # 23 for JNOS, typically 8010 for BPQ
-     callsign: "GM1YMI"              # Your BBS login callsign
+     callsign: "N0CALL"              # Your BBS login callsign
      bbs_command: ""                 # "" for JNOS; "BBS" if BPQ lands at node prompt first
-     at_domain: "WXALRT"             # Posts SB WXM45@WXALRT
+     at_domain: "WXALRT"             # Posts SB <tx-callsign>@WXALRT (e.g. SB WXM45@WXALRT)
      events: []
      exclude_events: []              # Nothing excluded by default
      post_on_expiry: true
@@ -242,7 +244,8 @@ On your **MeshPhone PBX**:
 
 ## 10. Start the Services
 
-### Option A — Quick 1-Channel Bench Test First (Middleville WXM-45, `162.425` MHz)
+### Option A — Quick 1-Channel Bench Test First (example: `162.425` MHz)
+Replace `162.425` with the strongest NOAA Weather Radio frequency at your location:
 ```bash
 sudo -u nwr /opt/nwr/capture/nwr-one-channel.sh 162.425
 ```
@@ -270,9 +273,9 @@ journalctl -u nwr-airband -u nwr-samed -f
    ```
 
 2. **Test Phone Extensions & IVR from a MeshPhone Phone:**
-   - Dial your 4-digit `162.425` extension (e.g., `3572`) locally → should hear Middleville **WXM-45**.
-   - Dial the 7-digit number (e.g., `3153572`) → should hear the exact same live broadcast.
-   - Dial your IVR extension (e.g., `3570`) → should hear the spoken channel menu and switch immediately when pressing `1`–`7` (or `0`/`*` to repeat).
+   - Dial your local 4-digit extension for an active channel (e.g., `3572`) → you should hear live NOAA Weather Radio audio.
+   - Dial the full 7-digit number (e.g., `3153572`) → you should hear the exact same live broadcast.
+   - Dial your IVR extension (e.g., `3570`) → you should hear the spoken channel menu and switch immediately when pressing `1`–`7` (or `0`/`*` to repeat).
 
 3. **Test SMTP Email:**
    ```bash

@@ -19,7 +19,7 @@ Edit [`nwr.yaml`](nwr.yaml) — it is the single source of truth for everything 
 | `extensions` | Seven unused 4-digit extensions (one per NWR frequency) |
 | `ivr_extension` | Optional 4-digit IVR extension ("press 1..7") |
 | `nwr_hub_host`, `pbx_host`, `pbx_callsign`, `iax_secret` | IAX2 trunk settings (for `deployment: separate`) |
-| `counties` | 6-digit FIPS codes (e.g. `036043` = Herkimer County, NY; automatically matches partial-county warnings) |
+| `counties` | 6-digit SAME/FIPS county codes for your area (see `weather.gov/nwr`; leading `0` automatically matches partial-county warnings) |
 
 Copy `.env.example` to `.env` (or `/opt/nwr/.env` on the Pi), fill in your SMTP
 credentials, and lock it down with `chmod 600 .env`.
@@ -89,15 +89,14 @@ asterisk -rx 'dialplan reload'
 asterisk -rx 'iax2 reload'
 ```
 
-### 4. Bench-test one channel (MVP: Middleville WXM-45, 162.425 MHz)
-> **Note:** Albany WXL-34 (162.550 MHz) has been out of service since 23 June 2026.
-> For Little Falls / Herkimer County, bench-test **162.425 MHz** first.
+### 4. Bench-test one channel (example: `162.425` MHz)
+> **Tip:** Replace `162.425` with the strongest NOAA Weather Radio frequency at your location (look up local transmitters at https://www.weather.gov/nwr).
 
 ```bash
-# Terminal 1 — capture 162.425 MHz onto the localhost UDP bus
+# Terminal 1 — capture one channel onto the localhost UDP bus
 sudo -u nwr /opt/nwr/capture/nwr-one-channel.sh 162.425
 
-# Terminal 2 — verify audio locally (or dial your 162.425 MeshPhone extension)
+# Terminal 2 — verify audio locally (or dial that channel's MeshPhone extension)
 python3 /opt/nwr/feeder/nwr-moh.py --config /opt/nwr/nwr.yaml 162.425 \
   | aplay -f S16_LE -r 8000 -c 1
 

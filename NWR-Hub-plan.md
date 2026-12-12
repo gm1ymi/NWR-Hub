@@ -1,7 +1,7 @@
 # NWR-Hub — NOAA Weather Radio Gateway for Raspberry Pi
 
 **Project:** `NWR-Hub`
-**Goal:** One RTL-SDR on a Raspberry Pi receives **all seven** NOAA Weather Radio (NWR) channels at once via **RTLSDR-Airband** (multichannel NFM), exposes each channel as an **extension on MeshPhone PBX** via Asterisk `MusicOnHold` (`mode=custom`), decodes SAME alert headers in real time across all channels, and sends email + JNOS/BPQ packet BBS notifications for the alerts you care about.
+**Goal:** One RTL-SDR on a Raspberry Pi receives **all seven** NOAA Weather Radio (NWR) channels at once via **RTLSDR-Airband** (multichannel NFM), exposes each channel as an **extension on an Asterisk / MeshPhone PBX** via Asterisk `MusicOnHold` (`mode=custom`), decodes SAME alert headers in real time across all channels, and sends SMTP email and JNOS/BPQ packet BBS notifications for the counties and events you care about.
 
 ---
 
@@ -13,9 +13,12 @@ The SDR center frequency is offset slightly to **162.4875 MHz** (+12.5 kHz off t
 
 One honest limit: if two transmitters share a frequency in your area, the dongle hears the stronger one (capture effect). You get one stream per *channel*, not per *transmitter*.
 
-## 1a. Local transmitter — Middleville, not Albany
+## 1a. Finding your local transmitters & FIPS codes
 
-For Herkimer County the local transmitter is **Middleville, WXM-45, 162.425 MHz** (NWS Albany, SAME station `KALY/NWS`), carrying Herkimer, Fulton, Hamilton, Lewis, Madison, Montgomery, Oneida, Otsego, and Schoharie counties. **Albany WXL-34 on 162.550 has been out of service since 23 June 2026** (antenna damage, no return date published as of 3 Dec 2026 — NWS outage list). So the MVP channel is **162.425**, not 162.550. Syracuse WXL-31 (162.550) and Cooperstown WWH-35 (162.450, Binghamton WFO `KBGM/NWS`) may also be audible.
+Before bench-testing, look up the strongest NOAA Weather Radio transmitter(s) and 6-digit SAME/FIPS county codes for your area at **https://www.weather.gov/nwr** (Station Listing & County Coverage).
+
+- Pick your strongest local channel as `mvp_frequency` in `nwr.yaml` (the kit uses `162.425` MHz / `WXM45` Middleville, `162.450` MHz / `WWH35` Cooperstown, and `162.550` MHz / `WXL31` Syracuse as built-in examples — replace `channel_labels`, `channel_callsigns`, and `counties` with your local transmitters and FIPS codes).
+- Use the 6-digit `PSSCCC` FIPS format in `counties:` (leading `0` for a whole county automatically matches partial-county subdivisions `1`–`9`).
 
 ## 2. Hardware
 
@@ -76,7 +79,7 @@ For Herkimer County the local transmitter is **Middleville, WXM-45, 162.425 MHz*
 
 ## 5. Build Phases
 
-1. **MVP — one channel end to end:** Run `./capture/nwr-one-channel.sh 162.425`, verify audio via `nwr-moh.py` and SAME decoding via `nwr-same-bridge.py`, dial the 162.425 extension from a MeshPhone phone.
-2. **All seven channels:** Build `rtl_airband` with `./capture/build-rtl-airband.sh`, enable `nwr-airband.service` and `nwr-samed.service`, verify all 7 extensions (and optional IVR).
-3. **Alerting & email:** Configure `/opt/nwr/.env`, validate with `tests/test_validation.py`, then confirm live on Wednesday's NWS Required Weekly Test (`RWT`).
+1. **MVP — one channel end to end:** Run `./capture/nwr-one-channel.sh <your-local-freq>` (e.g. `162.425`), verify audio via `nwr-moh.py` and SAME decoding via `nwr-same-bridge.py`, and dial its extension from a MeshPhone phone.
+2. **All seven channels:** Build `rtl_airband` with `./capture/build-rtl-airband.sh`, enable `nwr-airband.service` and `nwr-samed.service`, and verify all 7 extensions (and optional spoken IVR).
+3. **Alerting (email & packet BBS):** Configure `/opt/nwr/.env`, validate with `tests/test_validation.py`, then confirm live on Wednesday's NWS Required Weekly Test (`RWT`).
 4. **Future polish (optional):** FastAPI/WebSocket web dashboard (`nwr-alertd`), optional 90-second alert voice clip recording, USB reset watchdog if dongle wedges.
