@@ -132,6 +132,7 @@ samed/
   nwr-samed.py               SAME parser, sub-county FIPS filter, year-aware SQLite dedup, expiry tracker
   sample-same.txt            offline test corpus (KALY/NWS, partial county, triple header, EOM)
 alertd/
+  us_fips.json               offline NWS SAME county/parish/territory FIPS table (3,295 entries)
   nwr_format.py              shared alert formatting, county/event lookup, ASCII wrapping
   nwr-mailer.py              SMTP mailer (STARTTLS / SMTPS / local relay, county & event names, extension)
   nwr-bbs.py                 JNOS / BPQ Telnet packet BBS bulletin poster (SB <callsign>@WXALRT)

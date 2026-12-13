@@ -525,14 +525,14 @@ class TestPacketBBS(unittest.TestCase):
         self.assertNotIn("nwr.yaml", body_no_ext)
         self.assertNotIn("MeshPhone", body_no_ext)
 
-        # Multi-county prose format, local time, one-county-per-line, and 'an' article
+        # Multi-county prose format, nationwide offline FIPS lookup, and 'an' article
         multi_subj, multi_body = fmt_mod.build_alert_message(
             kind="start",
             org="WXR",
             event="EWW",
-            areas="036043,036065,036077,036053",
+            areas="036025,036065,036017,022001,006037",
             station="KALY/NWS",
-            raw="ZCZC-WXR-EWW-036043-036065-036077-036053+0015-3431703-KALY/NWS-",
+            raw="ZCZC-WXR-EWW-036025-036065-036017-022001-006037+0015-3431703-KALY/NWS-",
             freq="162.425",
             extension="315-3572 (3572 locally)",
             purge="0015",
@@ -540,12 +540,25 @@ class TestPacketBBS(unittest.TestCase):
             max_subject=60,
             wrap_width=78,
         )
-        self.assertEqual(multi_subj, "[NWR] Extreme Wind Warning - 4 areas (162.425 MHz)")
+        self.assertEqual(multi_subj, "[NWR] Extreme Wind Warning - 5 areas (162.425 MHz)")
         flat_multi = " ".join(multi_body.split())
         self.assertIn("The National Weather Service has issued an Extreme Wind Warning at", flat_multi)
         self.assertIn("local time on", flat_multi)
-        self.assertIn("036043 Herkimer County, NY\n036065 Oneida County, NY\n036077 Otsego County, NY\n036053 Madison County, NY", multi_body)
+        self.assertIn(
+            "036025 Delaware County, NY\n036065 Oneida County, NY\n"
+            "036017 Chenango County, NY\n022001 Acadia Parish, LA\n"
+            "006037 Los Angeles County, CA",
+            multi_body,
+        )
         self.assertIn("This weather alert is in effect for the next 00:15 hours", multi_body)
+
+        # Verify nwr.yaml county_names overrides still take precedence over bundled table
+        ov_cfg = os.path.join(self.tmp, "override.yaml")
+        with open(ov_cfg, "w", encoding="utf-8") as f:
+            f.write('county_names:\n  "36043": "Herkimer Custom"\n')
+        ov_names = fmt_mod.load_county_names(ov_cfg)
+        self.assertEqual(ov_names["36043"], "Herkimer Custom")
+        self.assertEqual(ov_names["36025"], "Delaware County, NY")
 
         # /EX escaping in body lines
         escaped = bbs_mod.escape_body_lines("hello\n/EX\n/ex sneaky\nnormal\n")

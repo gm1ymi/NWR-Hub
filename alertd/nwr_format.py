@@ -4,6 +4,7 @@ Used by both alertd/nwr-mailer.py (SMTP email) and alertd/nwr-bbs.py
 (JNOS / BPQ packet BBS bulletin poster) so email and packet bulletins carry
 the exact same alert details from a single source of truth.
 """
+import json
 import os
 import re
 import sys
@@ -146,8 +147,26 @@ def load_env(explicit_path=None):
     return None
 
 
-def load_county_names(config_path):
+US_FIPS_PATH = os.path.join(HERE, "us_fips.json")
+_US_FIPS_CACHE = None
+
+
+def _load_bundled_fips():
+    global _US_FIPS_CACHE
+    if _US_FIPS_CACHE is not None:
+        return _US_FIPS_CACHE
     names = dict(DEFAULT_COUNTY_NAMES)
+    if os.path.exists(US_FIPS_PATH):
+        with open(US_FIPS_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            names.update({str(k).strip(): str(v).strip() for k, v in data.items()})
+    _US_FIPS_CACHE = names
+    return _US_FIPS_CACHE
+
+
+def load_county_names(config_path=None):
+    names = dict(_load_bundled_fips())
     cfg = load_yaml(config_path) if config_path else {}
     for k, v in (cfg.get("county_names", {}) or {}).items():
         names[str(k).strip()] = str(v).strip()
@@ -328,7 +347,7 @@ def build_alert_message(
     wrap_width=0,
 ):
     """Build (subject, body) for an alert start or expiry notification."""
-    county_names = county_names if county_names is not None else DEFAULT_COUNTY_NAMES
+    county_names = county_names if county_names is not None else load_county_names()
     event_name = EVENT_NAMES.get(event, event)
     areas_human = format_areas(areas, county_names)
     area_lines = format_area_lines(areas, county_names)

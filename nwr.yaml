@@ -121,17 +121,11 @@ bbs:
   post_on_expiry: true
   timeout_sec: 15
 
-# Optional human-readable names for alert emails (5-digit SSCCC -> label).
-county_names:
-  "36043": "Herkimer County, NY"
-  "36065": "Oneida County, NY"
-  "36057": "Montgomery County, NY"
-  "36035": "Fulton County, NY"
-  "36077": "Otsego County, NY"
-  "36041": "Hamilton County, NY"
-  "36049": "Lewis County, NY"
-  "36053": "Madison County, NY"
-  "36095": "Schoharie County, NY"
+# Optional county name overrides (5-digit SSCCC -> label).
+# All 3,295 U.S. counties/parishes/territories resolve automatically from the
+# bundled offline NWS table (alertd/us_fips.json), so leave this empty unless
+# you want to customize a label or add a custom marine/zone code.
+county_names: {}
 
 # Runtime directories on the Pi.
 data_dir: "/var/lib/nwr"
