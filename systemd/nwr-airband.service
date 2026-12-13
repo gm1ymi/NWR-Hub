@@ -12,5 +12,23 @@ ExecStart=/usr/local/bin/rtl_airband -f -c /opt/nwr/generated/rtl_airband.conf
 Restart=always
 RestartSec=5
 
+# Systemd sandboxing (needs /dev/bus/usb for RTL-SDR, no disk writes)
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+
 [Install]
 WantedBy=multi-user.target

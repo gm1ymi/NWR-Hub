@@ -331,7 +331,32 @@ sudo systemctl restart nwr-airband.service nwr-samed.service
 
 ---
 
-## 13. Quick Troubleshooting
+## 13. Security Hardening (Built-In + Optional Host Firewall)
+
+All NWR-Hub services run as unprivileged accounts (`nwr` and `asterisk`) with `systemd` sandboxing enabled by default (`NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, empty `CapabilityBoundingSet=`, and `PrivateDevices=yes` on `nwr-samed` and `asterisk`). You can inspect the systemd security posture at any time:
+```bash
+systemd-analyze security nwr-airband.service nwr-samed.service asterisk.service
+```
+
+Recommended host-level steps on the Pi:
+1. **Restrict IAX2 (`4569/udp`) to your MeshPhone PBX IP only** using `ufw`:
+   ```bash
+   sudo apt-get install -y ufw
+   sudo ufw default deny incoming
+   sudo ufw default allow outgoing
+   sudo ufw allow 22/tcp
+   sudo ufw allow from <YOUR-PBX-IP> to any port 4569 proto udp
+   sudo ufw enable
+   ```
+2. **Enable automatic Debian security patches:**
+   ```bash
+   sudo apt-get install -y unattended-upgrades
+   sudo dpkg-reconfigure -plow unattended-upgrades
+   ```
+
+---
+
+## 14. Quick Troubleshooting
 
 | Symptom | What to Check |
 |---|---|

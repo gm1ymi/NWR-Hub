@@ -78,6 +78,26 @@ Restart=on-failure
 RestartSec=5
 LimitNOFILE=65536
 
+# Systemd sandboxing (read-only OS except Asterisk state/log/spool/run dirs)
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/asterisk /var/log/asterisk /var/spool/asterisk
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+
 [Install]
 WantedBy=multi-user.target
 EOF

@@ -757,6 +757,31 @@ class TestShellScripts(unittest.TestCase):
             res = subprocess.run(["bash", "-n", script], capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, f"bash -n failed for {script}: {res.stderr}")
 
+    def test_systemd_hardening_directives(self):
+        def slurp(*parts):
+            with open(os.path.join(ROOT, *parts), encoding="utf-8") as f:
+                return f.read()
+
+        airband = slurp("systemd", "nwr-airband.service")
+        samed = slurp("systemd", "nwr-samed.service")
+        onech = slurp("systemd", "nwr-one-channel@.service")
+        ast_build = slurp("build-asterisk.sh")
+
+        for text in (airband, samed, onech, ast_build):
+            self.assertIn("NoNewPrivileges=yes", text)
+            self.assertIn("ProtectSystem=strict", text)
+            self.assertIn("ProtectHome=yes", text)
+            self.assertIn("PrivateTmp=yes", text)
+            self.assertIn("CapabilityBoundingSet=", text)
+
+        # SDR capture units must keep /dev/bus/usb access; samed & asterisk do not need devices
+        self.assertNotIn("PrivateDevices=yes", airband)
+        self.assertNotIn("PrivateDevices=yes", onech)
+        self.assertIn("PrivateDevices=yes", samed)
+        self.assertIn("ReadWritePaths=/var/lib/nwr", samed)
+        self.assertIn("PrivateDevices=yes", ast_build)
+        self.assertIn("ReadWritePaths=/var/lib/asterisk /var/log/asterisk /var/spool/asterisk", ast_build)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
