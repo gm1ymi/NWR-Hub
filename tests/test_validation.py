@@ -133,12 +133,15 @@ class TestConfigGenerator(unittest.TestCase):
         with open(os.path.join(out_dir, "extensions_nwr_hub.conf"), encoding="utf-8") as f:
             ext_hub = f.read()
         self.assertIn("exten => 5554902,1,NoOp(NWR 162.425 MHz via MeshPhone)", ext_hub)
+        self.assertIn("exten => 5554902,n,Set(CONNECTEDLINE(name,i)=WXM45 162.425)", ext_hub)
+        self.assertIn("exten => 5554901,n,Set(CONNECTEDLINE(name,i)=NWR 162.400)", ext_hub)
         self.assertIn("exten => 5554902,n,MusicOnHold(nwr-162.425)", ext_hub)
         self.assertIn("exten => 4902,1,Goto(nwr,5554902,1)", ext_hub)
         self.assertNotIn("exten => _555", ext_hub)
         self.assertNotIn("ConfBridge", ext_hub)
         self.assertNotIn("type=user", ext_hub)
         self.assertIn("[nwr-ivr]", ext_hub)
+        self.assertIn("Set(CONNECTEDLINE(name,i)=NWR Menu)", ext_hub)
         self.assertIn("Background(/var/lib/nwr/sounds/nwr-ivr)", ext_hub)
         self.assertIn("exten => 4900,1,Goto(nwr,5554900,1)", ext_hub)
         self.assertIn("exten => 2,1,Goto(nwr,5554902,1)", ext_hub)
@@ -147,10 +150,13 @@ class TestConfigGenerator(unittest.TestCase):
         with open(os.path.join(out_dir, "pbx_nwr_snippets.conf"), encoding="utf-8") as f:
             pbx_snip = f.read()
         self.assertIn("[from-internal-custom]", pbx_snip)
-        self.assertIn("exten => 4902,1,Dial(IAX2/nwr-hub/555${EXTEN})", pbx_snip)
-        self.assertIn("exten => 4900,1,Dial(IAX2/nwr-hub/555${EXTEN})", pbx_snip)
-        self.assertIn("exten => 5554902,1,Dial(IAX2/nwr-hub/${EXTEN})", pbx_snip)
-        self.assertIn("exten => 5554900,1,Dial(IAX2/nwr-hub/${EXTEN})", pbx_snip)
+        self.assertIn("exten => 4902,1,Set(CONNECTEDLINE(name,i)=WXM45 162.425)", pbx_snip)
+        self.assertIn("exten => 4902,n,Dial(IAX2/nwr-hub/555${EXTEN},,I)", pbx_snip)
+        self.assertIn("exten => 4900,1,Set(CONNECTEDLINE(name,i)=NWR Menu)", pbx_snip)
+        self.assertIn("exten => 4900,n,Dial(IAX2/nwr-hub/555${EXTEN})", pbx_snip)
+        self.assertIn("exten => 5554902,1,Set(CONNECTEDLINE(name,i)=WXM45 162.425)", pbx_snip)
+        self.assertIn("exten => 5554902,n,Dial(IAX2/nwr-hub/${EXTEN},,I)", pbx_snip)
+        self.assertIn("exten => 5554900,n,Dial(IAX2/nwr-hub/${EXTEN})", pbx_snip)
 
         with open(os.path.join(out_dir, "iax_nwr_pbx.conf"), encoding="utf-8") as f:
             iax_pbx = f.read()

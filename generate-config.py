@@ -188,6 +188,15 @@ def render_musiconhold(cfg):
     return "\n".join(lines)
 
 
+def _channel_display_name(cfg, fr):
+    """Display name shown on caller's phone screen via CONNECTEDLINE(name)."""
+    callsigns = cfg.get("channel_callsigns", {}) or {}
+    call = str(callsigns.get(fr, "") or "").strip().upper()
+    if call:
+        return f"{call} {fr}"
+    return f"NWR {fr}"
+
+
 def _render_ivr_block(cfg, office, exts, ivr, target_context):
     """Render optional IVR dialplan with spoken voice instructions & DTMF 1..7."""
     if not ivr:
@@ -200,6 +209,8 @@ def _render_ivr_block(cfg, office, exts, ivr, target_context):
     lines = [
         f"; Optional IVR front door — dial {ivr} locally or {full_ivr} on MeshPhone",
         f"exten => {full_ivr},1,NoOp(NWR IVR front door)",
+        "exten => {full_ivr},n,Set(CONNECTEDLINE(name,i)=NWR Menu)".format(full_ivr=full_ivr),
+        f"exten => {full_ivr},n,Set(CONNECTEDLINE(num)={full_ivr})",
         f"exten => {full_ivr},n,Answer()",
         f"exten => {full_ivr},n,Goto(nwr-ivr,s,1)",
         f"exten => {ivr},1,Goto({target_context},{full_ivr},1)",
@@ -251,8 +262,11 @@ def render_nwr_hub_extensions(cfg, office, exts, ivr):
     ]
     for _, fr, ext in active_channels(exts):
         full = f"{office}{ext}"
+        disp = _channel_display_name(cfg, fr)
         lines += [
             f"exten => {full},1,NoOp(NWR {fr} MHz via MeshPhone)",
+            f"exten => {full},n,Set(CONNECTEDLINE(name,i)={disp})",
+            f"exten => {full},n,Set(CONNECTEDLINE(num)={full})",
             f"exten => {full},n,Answer()",
             f"exten => {full},n,MusicOnHold(nwr-{fr})",
             f"exten => {full},n,Hangup()",
@@ -275,8 +289,11 @@ def render_colocated_extensions(cfg, office, exts, ivr):
     ]
     for _, fr, ext in active_channels(exts):
         full = f"{office}{ext}"
+        disp = _channel_display_name(cfg, fr)
         lines += [
             f"exten => {full},1,NoOp(NWR {fr} MHz, colocated)",
+            f"exten => {full},n,Set(CONNECTEDLINE(name,i)={disp})",
+            f"exten => {full},n,Set(CONNECTEDLINE(num)={full})",
             f"exten => {full},n,Answer()",
             f"exten => {full},n,MusicOnHold(nwr-{fr})",
             f"exten => {full},n,Hangup()",
@@ -296,6 +313,9 @@ def render_pbx_snippets(cfg, office, exts, ivr):
 
     Placed in extensions_custom.conf ([from-internal-custom]) rather than
     meshphone.conf so automated MeshPhone routing updates never overwrite them.
+    Sets CONNECTEDLINE(name/num) and passes the Dial 'I' flag so the caller's
+    SIP phone displays the NWR station callsign and frequency (requires
+    'Send RPID = Send P-Asserted-Identity header' on FreePBX extensions).
     """
     trunk = _trunk_name(cfg)
     lines = [
@@ -305,20 +325,27 @@ def render_pbx_snippets(cfg, office, exts, ivr):
         "; If [from-internal-custom] already exists in extensions_custom.conf, paste",
         "; only the 'exten =>' lines under the existing heading, then run:",
         ";   asterisk -rx 'dialplan reload'",
+        "; Note: for phone displays to show station callsign/frequency, ensure your",
+        "; FreePBX extensions have Send RPID set to 'Send P-Asserted-Identity header'.",
         "",
         "[from-internal-custom]",
         "; --- 1. Local 4-digit dialing (also handles remote 7-digit calls stripped by MeshPhone) ---",
     ]
     for _, fr, ext in active_channels(exts):
+        disp = _channel_display_name(cfg, fr)
         lines += [
             f"; NWR {fr} MHz — dial {ext} locally or {office}{ext} on MeshPhone",
-            f"exten => {ext},1,Dial(IAX2/{trunk}/{office}${{EXTEN}})",
+            f"exten => {ext},1,Set(CONNECTEDLINE(name,i)={disp})",
+            f"exten => {ext},n,Set(CONNECTEDLINE(num)={office}${{EXTEN}})",
+            f"exten => {ext},n,Dial(IAX2/{trunk}/{office}${{EXTEN}},,I)",
             f"exten => {ext},n,Hangup()",
         ]
     if ivr:
         lines += [
             f"; NWR IVR front door — dial {ivr} locally or {office}{ivr} on MeshPhone",
-            f"exten => {ivr},1,Dial(IAX2/{trunk}/{office}${{EXTEN}})",
+            f"exten => {ivr},1,Set(CONNECTEDLINE(name,i)=NWR Menu)",
+            f"exten => {ivr},n,Set(CONNECTEDLINE(num)={office}${{EXTEN}})",
+            f"exten => {ivr},n,Dial(IAX2/{trunk}/{office}${{EXTEN}})",
             f"exten => {ivr},n,Hangup()",
         ]
 
@@ -328,14 +355,19 @@ def render_pbx_snippets(cfg, office, exts, ivr):
     ]
     for _, fr, ext in active_channels(exts):
         full = f"{office}{ext}"
+        disp = _channel_display_name(cfg, fr)
         lines += [
-            f"exten => {full},1,Dial(IAX2/{trunk}/${{EXTEN}})",
+            f"exten => {full},1,Set(CONNECTEDLINE(name,i)={disp})",
+            f"exten => {full},n,Set(CONNECTEDLINE(num)=${{EXTEN}})",
+            f"exten => {full},n,Dial(IAX2/{trunk}/${{EXTEN}},,I)",
             f"exten => {full},n,Hangup()",
         ]
     if ivr:
         full_ivr = f"{office}{ivr}"
         lines += [
-            f"exten => {full_ivr},1,Dial(IAX2/{trunk}/${{EXTEN}})",
+            f"exten => {full_ivr},1,Set(CONNECTEDLINE(name,i)=NWR Menu)",
+            f"exten => {full_ivr},n,Set(CONNECTEDLINE(num)=${{EXTEN}})",
+            f"exten => {full_ivr},n,Dial(IAX2/{trunk}/${{EXTEN}})",
             f"exten => {full_ivr},n,Hangup()",
         ]
 
