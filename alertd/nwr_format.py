@@ -109,18 +109,6 @@ SUBDIVISION_NAMES = {
     "9": "SE ",
 }
 
-DEFAULT_COUNTY_NAMES = {
-    "36043": "Herkimer County, NY",
-    "36065": "Oneida County, NY",
-    "36057": "Montgomery County, NY",
-    "36035": "Fulton County, NY",
-    "36077": "Otsego County, NY",
-    "36041": "Hamilton County, NY",
-    "36049": "Lewis County, NY",
-    "36053": "Madison County, NY",
-    "36095": "Schoharie County, NY",
-}
-
 
 def load_env(explicit_path=None):
     """Load key=value pairs from .env without overriding existing env vars."""
@@ -155,7 +143,7 @@ def _load_bundled_fips():
     global _US_FIPS_CACHE
     if _US_FIPS_CACHE is not None:
         return _US_FIPS_CACHE
-    names = dict(DEFAULT_COUNTY_NAMES)
+    names = {}
     if os.path.exists(US_FIPS_PATH):
         with open(US_FIPS_PATH, encoding="utf-8") as f:
             data = json.load(f)

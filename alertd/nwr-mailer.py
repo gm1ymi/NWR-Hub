@@ -26,7 +26,6 @@ if ROOT not in sys.path:
 
 from nwr_config import load_yaml
 from nwr_format import (
-    DEFAULT_COUNTY_NAMES,
     EVENT_NAMES,
     SUBDIVISION_NAMES,
     build_alert_message,
