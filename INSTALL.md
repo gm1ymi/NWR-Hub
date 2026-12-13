@@ -325,6 +325,8 @@ sudo cp -r capture feeder samed alertd tests generate-config.py nwr_config.py /o
 sudo chown -R nwr:nwr /opt/nwr
 sudo chmod +x /opt/nwr/generate-config.py /opt/nwr/capture/*.sh /opt/nwr/capture/udp-send.py \
               /opt/nwr/feeder/*.py /opt/nwr/samed/*.py /opt/nwr/alertd/*.py
+sudo cp systemd/nwr-airband.service systemd/nwr-one-channel@.service systemd/nwr-samed.service /etc/systemd/system/
+sudo systemctl daemon-reload
 sudo systemctl restart nwr-airband.service nwr-samed.service
 ```
 *(Your `/opt/nwr/nwr.yaml` and `/opt/nwr/.env` remain untouched.)*

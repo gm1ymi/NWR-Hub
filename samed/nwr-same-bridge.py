@@ -231,7 +231,7 @@ def main():
 
     processor = samed.SameProcessor(
         db_path=db_path,
-        counties=cfg.get("counties", ["036043"]),
+        counties=cfg.get("counties", []),
         events=cfg.get("events", []),
         config_path=args.config,
         cfg=cfg,

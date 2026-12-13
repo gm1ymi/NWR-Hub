@@ -70,12 +70,14 @@ Before bench-testing, look up the strongest NOAA Weather Radio transmitter(s) an
 - With `[general] cachertclasses=yes`, Asterisk launches **one** [`feeder/nwr-moh.py`](feeder/nwr-moh.py) helper per NWR channel and broadcasts that single live PCM stream to any number of simultaneous callers.
 - Callers are listen-only by definition — no mute/DTMF menu loopholes, no Local-channel origination races, and no separate feeder systemd units.
 - `nwr-moh.py` performs click-free 7-tap Hamming-windowed anti-aliasing decimation (16 kHz `f32le` → 8 kHz `s16le`) and emits paced 20 ms silence frames if UDP pauses during capture restarts.
-- Supports both **Deployment A (separate NWR-Hub Pi trunked via IAX2 `auth=md5`)** and **Deployment B (colocated on the PBX)**, plus an optional DTMF **IVR front door** (`ivr_extension` in `nwr.yaml`).
+- Supports both **Deployment A (separate NWR-Hub Pi trunked via IAX2 `auth=md5`)** and **Deployment B (colocated on the PBX)**, sets `CONNECTEDLINE(name/num)` so caller phone displays show the transmitter callsign and frequency (e.g., `WXM45 162.425`), and includes an optional spoken DTMF **IVR front door** (`ivr_extension` + `feeder/build-ivr-prompt.py`).
 
 ### 4.3 Multi-channel SAME Decoding & Alerting
 - [`samed/nwr-same-bridge.py`](samed/nwr-same-bridge.py) listens on UDP `17400..17406`, resamples each channel to 22,050 Hz `s16le` via `sox`, and feeds `stdbuf -oL multimon-ng -a EAS` (preventing glibc 4 KB pipe buffering from delaying alerts).
 - [`samed/nwr-samed.py`](samed/nwr-samed.py) accepts real NWS station IDs containing `/` (e.g., `KALY/NWS`), matches whole-county `0SSCCC` against partial-county subdivisions (`1SSCCC`–`9SSCCC`) plus nationwide `000000`, deduplicates with `issue_year` in SQLite, and tracks alert expiration (`issue_utc + purge`).
-- [`alertd/nwr-mailer.py`](alertd/nwr-mailer.py) supports STARTTLS (587), implicit SSL (465), and unauthenticated local relays with strict network timeouts, resolves county names & NWS event descriptions, and includes the exact MeshPhone extension to dial.
+- [`alertd/nwr_format.py`](alertd/nwr_format.py) + [`alertd/us_fips.json`](alertd/us_fips.json) resolves all 3,295 official U.S. NWS SAME county/parish/territory FIPS codes offline and renders local-time human-readable prose with the MeshPhone extension and compact safety notice.
+- [`alertd/nwr-mailer.py`](alertd/nwr-mailer.py) (SMTP STARTTLS/SMTPS/local relay) and [`alertd/nwr-bbs.py`](alertd/nwr-bbs.py) (JNOS/BPQ Telnet `SB <callsign>@WXALRT`) dispatch independently so an internet outage never blocks local packet radio delivery.
+- All services run as unprivileged users (`nwr` / `asterisk`) with `systemd` sandboxing (`ProtectSystem=strict`, `NoNewPrivileges=yes`, `PrivateTmp=yes`, empty `CapabilityBoundingSet=`).
 
 ## 5. Build Phases
 

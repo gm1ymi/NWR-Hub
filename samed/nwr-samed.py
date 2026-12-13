@@ -442,7 +442,7 @@ def main():
     cfg = load_yaml_config(args.config)
     data_dir = str(cfg.get("data_dir", "/var/lib/nwr"))
     db_path = args.db or os.path.join(data_dir, "alerts.db")
-    counties = args.counties if args.counties is not None else cfg.get("counties", ["036043"])
+    counties = args.counties if args.counties is not None else cfg.get("counties", [])
     events = args.events if args.events is not None else cfg.get("events", [])
     notify_on_expiry = bool(cfg.get("notify_on_expiry", True))
 
