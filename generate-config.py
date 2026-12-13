@@ -209,8 +209,9 @@ def _render_ivr_block(cfg, office, exts, ivr, target_context):
     lines = [
         f"; Optional IVR front door — dial {ivr} locally or {full_ivr} on MeshPhone",
         f"exten => {full_ivr},1,NoOp(NWR IVR front door)",
-        "exten => {full_ivr},n,Set(CONNECTEDLINE(name,i)=NWR Menu)".format(full_ivr=full_ivr),
-        f"exten => {full_ivr},n,Set(CONNECTEDLINE(num)={full_ivr})",
+        f"exten => {full_ivr},n,Set(CONNECTEDLINE(name,i)=NWR Menu)",
+        f"exten => {full_ivr},n,Set(CONNECTEDLINE(num,i)={full_ivr})",
+        f"exten => {full_ivr},n,Set(CONNECTEDLINE(pres)=allowed)",
         f"exten => {full_ivr},n,Answer()",
         f"exten => {full_ivr},n,Goto(nwr-ivr,s,1)",
         f"exten => {ivr},1,Goto({target_context},{full_ivr},1)",
@@ -266,7 +267,8 @@ def render_nwr_hub_extensions(cfg, office, exts, ivr):
         lines += [
             f"exten => {full},1,NoOp(NWR {fr} MHz via MeshPhone)",
             f"exten => {full},n,Set(CONNECTEDLINE(name,i)={disp})",
-            f"exten => {full},n,Set(CONNECTEDLINE(num)={full})",
+            f"exten => {full},n,Set(CONNECTEDLINE(num,i)={full})",
+            f"exten => {full},n,Set(CONNECTEDLINE(pres)=allowed)",
             f"exten => {full},n,Answer()",
             f"exten => {full},n,MusicOnHold(nwr-{fr})",
             f"exten => {full},n,Hangup()",
@@ -293,7 +295,8 @@ def render_colocated_extensions(cfg, office, exts, ivr):
         lines += [
             f"exten => {full},1,NoOp(NWR {fr} MHz, colocated)",
             f"exten => {full},n,Set(CONNECTEDLINE(name,i)={disp})",
-            f"exten => {full},n,Set(CONNECTEDLINE(num)={full})",
+            f"exten => {full},n,Set(CONNECTEDLINE(num,i)={full})",
+            f"exten => {full},n,Set(CONNECTEDLINE(pres)=allowed)",
             f"exten => {full},n,Answer()",
             f"exten => {full},n,MusicOnHold(nwr-{fr})",
             f"exten => {full},n,Hangup()",
@@ -326,50 +329,42 @@ def render_pbx_snippets(cfg, office, exts, ivr):
         "; only the 'exten =>' lines under the existing heading, then run:",
         ";   asterisk -rx 'dialplan reload'",
         "; Note: for phone displays to show station callsign/frequency, ensure your",
-        "; FreePBX extensions have Send RPID set to 'Send P-Asserted-Identity header'.",
+        "; FreePBX extensions have Send RPID set to 'Both' (or 'Send P-Asserted-Identity header').",
         "",
         "[from-internal-custom]",
         "; --- 1. Local 4-digit dialing (also handles remote 7-digit calls stripped by MeshPhone) ---",
     ]
+    if ivr:
+        lines += [
+            f"; NWR IVR front door — dial {ivr} locally or {office}{ivr} on MeshPhone",
+            f"exten => {ivr},1,Set(CONNECTEDLINE(name,i)=NWR Menu)",
+            f"exten => {ivr},n,Set(CONNECTEDLINE(num,i)={office}${{EXTEN}})",
+            f"exten => {ivr},n,Set(CONNECTEDLINE(pres)=allowed)",
+            f"exten => {ivr},n,Dial(IAX2/{trunk}/{office}${{EXTEN}})",
+            f"exten => {ivr},n,Hangup()",
+            "",
+        ]
     for _, fr, ext in active_channels(exts):
         disp = _channel_display_name(cfg, fr)
         lines += [
             f"; NWR {fr} MHz — dial {ext} locally or {office}{ext} on MeshPhone",
             f"exten => {ext},1,Set(CONNECTEDLINE(name,i)={disp})",
-            f"exten => {ext},n,Set(CONNECTEDLINE(num)={office}${{EXTEN}})",
+            f"exten => {ext},n,Set(CONNECTEDLINE(num,i)={office}${{EXTEN}})",
+            f"exten => {ext},n,Set(CONNECTEDLINE(pres)=allowed)",
             f"exten => {ext},n,Dial(IAX2/{trunk}/{office}${{EXTEN}},,I)",
             f"exten => {ext},n,Hangup()",
-        ]
-    if ivr:
-        lines += [
-            f"; NWR IVR front door — dial {ivr} locally or {office}{ivr} on MeshPhone",
-            f"exten => {ivr},1,Set(CONNECTEDLINE(name,i)=NWR Menu)",
-            f"exten => {ivr},n,Set(CONNECTEDLINE(num)={office}${{EXTEN}})",
-            f"exten => {ivr},n,Dial(IAX2/{trunk}/{office}${{EXTEN}})",
-            f"exten => {ivr},n,Hangup()",
+            "",
         ]
 
     lines += [
-        "",
         "; --- 2. 7-digit dialing from local phones ---",
     ]
-    for _, fr, ext in active_channels(exts):
-        full = f"{office}{ext}"
-        disp = _channel_display_name(cfg, fr)
-        lines += [
-            f"exten => {full},1,Set(CONNECTEDLINE(name,i)={disp})",
-            f"exten => {full},n,Set(CONNECTEDLINE(num)=${{EXTEN}})",
-            f"exten => {full},n,Dial(IAX2/{trunk}/${{EXTEN}},,I)",
-            f"exten => {full},n,Hangup()",
-        ]
     if ivr:
         full_ivr = f"{office}{ivr}"
-        lines += [
-            f"exten => {full_ivr},1,Set(CONNECTEDLINE(name,i)=NWR Menu)",
-            f"exten => {full_ivr},n,Set(CONNECTEDLINE(num)=${{EXTEN}})",
-            f"exten => {full_ivr},n,Dial(IAX2/{trunk}/${{EXTEN}})",
-            f"exten => {full_ivr},n,Hangup()",
-        ]
+        lines.append(f"exten => {full_ivr},1,Goto(from-internal-custom,{ivr},1)")
+    for _, fr, ext in active_channels(exts):
+        full = f"{office}{ext}"
+        lines.append(f"exten => {full},1,Goto(from-internal-custom,{ext},1)")
 
     lines += [
         "",

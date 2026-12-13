@@ -151,12 +151,12 @@ class TestConfigGenerator(unittest.TestCase):
             pbx_snip = f.read()
         self.assertIn("[from-internal-custom]", pbx_snip)
         self.assertIn("exten => 4902,1,Set(CONNECTEDLINE(name,i)=WXM45 162.425)", pbx_snip)
+        self.assertIn("exten => 4902,n,Set(CONNECTEDLINE(pres)=allowed)", pbx_snip)
         self.assertIn("exten => 4902,n,Dial(IAX2/nwr-hub/555${EXTEN},,I)", pbx_snip)
         self.assertIn("exten => 4900,1,Set(CONNECTEDLINE(name,i)=NWR Menu)", pbx_snip)
         self.assertIn("exten => 4900,n,Dial(IAX2/nwr-hub/555${EXTEN})", pbx_snip)
-        self.assertIn("exten => 5554902,1,Set(CONNECTEDLINE(name,i)=WXM45 162.425)", pbx_snip)
-        self.assertIn("exten => 5554902,n,Dial(IAX2/nwr-hub/${EXTEN},,I)", pbx_snip)
-        self.assertIn("exten => 5554900,n,Dial(IAX2/nwr-hub/${EXTEN})", pbx_snip)
+        self.assertIn("exten => 5554902,1,Goto(from-internal-custom,4902,1)", pbx_snip)
+        self.assertIn("exten => 5554900,1,Goto(from-internal-custom,4900,1)", pbx_snip)
 
         with open(os.path.join(out_dir, "iax_nwr_pbx.conf"), encoding="utf-8") as f:
             iax_pbx = f.read()
