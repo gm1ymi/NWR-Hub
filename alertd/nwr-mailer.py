@@ -43,6 +43,7 @@ def build_message(args, county_names, cfg=None):
     host_callsign, info_email = resolve_host_attribution(cfg)
     return build_alert_message(
         kind=args.kind,
+        org=args.org,
         event=args.event,
         areas=args.areas,
         station=args.station,
@@ -91,6 +92,7 @@ def send_smtp(subject, body):
 def main():
     ap = argparse.ArgumentParser(description="Send one SAME alert email.")
     ap.add_argument("--kind", choices=("start", "end"), default="start")
+    ap.add_argument("--org", default="")
     ap.add_argument("--event", required=True)
     ap.add_argument("--areas", default="")
     ap.add_argument("--station", default="")

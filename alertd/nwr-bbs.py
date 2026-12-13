@@ -224,6 +224,7 @@ def post_bulletin(
 def main():
     ap = argparse.ArgumentParser(description="Post one SAME alert bulletin to JNOS/BPQ BBS.")
     ap.add_argument("--kind", choices=("start", "end"), default="start")
+    ap.add_argument("--org", default="")
     ap.add_argument("--event", required=True)
     ap.add_argument("--areas", default="")
     ap.add_argument("--station", default="")
@@ -277,6 +278,7 @@ def main():
     host_callsign, info_email = resolve_host_attribution(cfg)
     subject, body = build_alert_message(
         kind=args.kind,
+        org=args.org,
         event=args.event,
         areas=args.areas,
         station=args.station,

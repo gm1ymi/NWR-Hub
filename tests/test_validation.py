@@ -462,7 +462,8 @@ class TestSameParserAndMailer(unittest.TestCase):
         self.assertEqual(res.returncode, 0)
         self.assertEqual(len(received), 1)
         self.assertIn("[NWR EXPIRED] Tornado Warning", received[0])
-        self.assertIn("Herkimer County, NY (036043)", received[0])
+        self.assertIn("036043 Herkimer County, NY", received[0])
+        self.assertIn("has EXPIRED", received[0])
         self.assertIn("Listen live on MeshPhone: dial 555-4902 (4902 locally)", received[0])
         self.assertIn("Disclaimer: Timeliness of this alert cannot be guaranteed", received[0])
         self.assertIn("Powered by NWR-Hub - https://github.com/gm1ymi/NWR-Hub", received[0])
@@ -523,6 +524,28 @@ class TestPacketBBS(unittest.TestCase):
         )
         self.assertNotIn("nwr.yaml", body_no_ext)
         self.assertNotIn("MeshPhone", body_no_ext)
+
+        # Multi-county prose format, local time, one-county-per-line, and 'an' article
+        multi_subj, multi_body = fmt_mod.build_alert_message(
+            kind="start",
+            org="WXR",
+            event="EWW",
+            areas="036043,036065,036077,036053",
+            station="KALY/NWS",
+            raw="ZCZC-WXR-EWW-036043-036065-036077-036053+0015-3431703-KALY/NWS-",
+            freq="162.425",
+            extension="315-3572 (3572 locally)",
+            purge="0015",
+            ascii_mode=True,
+            max_subject=60,
+            wrap_width=78,
+        )
+        self.assertEqual(multi_subj, "[NWR] Extreme Wind Warning - 4 areas (162.425 MHz)")
+        flat_multi = " ".join(multi_body.split())
+        self.assertIn("The National Weather Service has issued an Extreme Wind Warning at", flat_multi)
+        self.assertIn("local time on", flat_multi)
+        self.assertIn("036043 Herkimer County, NY\n036065 Oneida County, NY\n036077 Otsego County, NY\n036053 Madison County, NY", multi_body)
+        self.assertIn("This weather alert is in effect for the next 00:15 hours", multi_body)
 
         # /EX escaping in body lines
         escaped = bbs_mod.escape_body_lines("hello\n/EX\n/ex sneaky\nnormal\n")
@@ -654,7 +677,9 @@ class TestPacketBBS(unittest.TestCase):
         self.assertEqual(items["pass"], "jnos-secret")
         self.assertEqual(items["cmd"], "SB WXM45@WXALRT")
         self.assertIn("Tornado Warning", items["subject"])
-        self.assertIn("Herkimer County, NY (036043)", items["body"])
+        self.assertIn("The National Weather Service has issued a Tornado Warning", items["body"])
+        self.assertIn("036043 Herkimer County, NY", items["body"])
+        self.assertIn("This weather alert is in effect for the next 00:30 hours", items["body"])
         self.assertIn("Listen live on MeshPhone: dial 555-4902 (4902 locally)", items["body"])
         self.assertIn("Disclaimer: Timeliness of this alert cannot be guaranteed", items["body"])
         self.assertIn("Powered by NWR-Hub - https://github.com/gm1ymi/NWR-Hub", items["body"])

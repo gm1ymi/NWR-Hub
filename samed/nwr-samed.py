@@ -270,6 +270,8 @@ class SameProcessor:
             script_path,
             "--kind",
             kind,
+            "--org",
+            alert.get("org", "WXR"),
             "--event",
             alert["event"],
             "--areas",

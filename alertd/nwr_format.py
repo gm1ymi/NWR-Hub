@@ -6,16 +6,28 @@ the exact same alert details from a single source of truth.
 """
 import os
 import re
+import sys
 import textwrap
+from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
-import sys
-
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 from nwr_config import load_yaml
+
+ORIGINATOR_NAMES = {
+    "WXR": ("The National Weather Service", "the National Weather Service"),
+    "CIV": ("Civil Authorities", "Civil Authorities"),
+    "PEP": ("The Primary Entry Point", "the Primary Entry Point"),
+    "EAS": ("An EAS Participant", "an EAS Participant"),
+    "EAN": ("National Alert System", "the National Alert System"),
+}
+
+_RAW_SAME_RE = re.compile(
+    r"ZCZC-([A-Z]{3})-([A-Z]{3})-([0-9-]+)\+(\d{4})-(\d{3})(\d{4})-([^-]{1,8})-"
+)
 
 # Standard NWS / FCC SAME event codes
 EVENT_NAMES = {
@@ -228,9 +240,77 @@ def to_ascii(text: str) -> str:
     return text.encode("ascii", "ignore").decode("ascii")
 
 
+def format_area_lines(areas_csv, county_names):
+    """Return one formatted line per FIPS code, e.g. '036043 Herkimer County, NY'."""
+    out = []
+    for raw in [a.strip() for a in areas_csv.split(",") if a.strip()]:
+        if raw == "000000":
+            out.append("000000 United States")
+            continue
+        if len(raw) == 6 and raw.isdigit():
+            prefix = SUBDIVISION_NAMES.get(raw[0], "")
+            base = county_names.get(raw[1:])
+            if base:
+                out.append(f"{raw} {prefix}{base}")
+                continue
+        out.append(raw)
+    return out
+
+
+def _indefinite_article(phrase: str) -> str:
+    return "an" if phrase and phrase[0].lower() in "aeiou" else "a"
+
+
+def _resolve_raw_times(raw: str, now=None):
+    """Extract (org, purge, issue_dt_utc, expires_dt_utc) from a raw SAME header if valid."""
+    m = _RAW_SAME_RE.search(raw or "")
+    if not m:
+        return "", "", None, None
+    org, _, _, purge, jday_s, hhmm, _ = m.groups()
+    jday = int(jday_s)
+    hour = int(hhmm[:2])
+    minute = int(hhmm[2:])
+    if not (1 <= jday <= 366 and 0 <= hour <= 23 and 0 <= minute <= 59):
+        return org, purge, None, None
+    ref = now or datetime.now(timezone.utc)
+    candidates = []
+    for year in (ref.year - 1, ref.year, ref.year + 1):
+        try:
+            dt = datetime(year, 1, 1, hour, minute, tzinfo=timezone.utc) + timedelta(days=jday - 1)
+            if dt.year == year:
+                candidates.append(dt)
+        except ValueError:
+            continue
+    if not candidates:
+        return org, purge, None, None
+    issue_dt = min(candidates, key=lambda d: abs((d - ref).total_seconds()))
+    expires_dt = issue_dt + timedelta(hours=int(purge[:2]), minutes=int(purge[2:]))
+    return org, purge, issue_dt, expires_dt
+
+
+def _parse_iso_to_local(iso_text: str):
+    if not iso_text:
+        return None
+    try:
+        dt = datetime.fromisoformat(iso_text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone()
+    except ValueError:
+        return None
+
+
+def _format_purge_hhmm(purge: str) -> str:
+    p = str(purge or "").strip()
+    if len(p) == 4 and p.isdigit():
+        return f"{p[:2]}:{p[2:]}"
+    return p
+
+
 def build_alert_message(
     *,
     kind="start",
+    org="",
     event="",
     areas="",
     station="",
@@ -251,25 +331,84 @@ def build_alert_message(
     county_names = county_names if county_names is not None else DEFAULT_COUNTY_NAMES
     event_name = EVENT_NAMES.get(event, event)
     areas_human = format_areas(areas, county_names)
+    area_lines = format_area_lines(areas, county_names)
     dash = "-" if ascii_mode else "—"
 
-    prefix = "[NWR EXPIRED]" if kind == "end" else "[NWR]"
-    subject = f"{prefix} {event_name} {dash} {areas_human}"
+    # Fill missing org / purge / timestamps from raw SAME header when invoked standalone
+    raw_org, raw_purge, raw_issue_dt, raw_expires_dt = _resolve_raw_times(raw)
+    org_code = (org or raw_org or "WXR").strip().upper()
+    purge_code = (purge or raw_purge or "").strip()
 
-    lines = [
-        f"{event_name} ({event})" + (f" {dash} EXPIRED" if kind == "end" else ""),
-        f"Counties: {areas_human}",
-        f"Issuing station: {station or 'unknown'}",
-    ]
+    issue_local = _parse_iso_to_local(issue_utc) or (
+        raw_issue_dt.astimezone() if raw_issue_dt else None
+    )
+    expires_local = _parse_iso_to_local(expires_utc) or (
+        raw_expires_dt.astimezone() if raw_expires_dt else None
+    )
+
+    org_title, org_mid = ORIGINATOR_NAMES.get(
+        org_code, (f"Originator {org_code}", f"originator {org_code}")
+    )
+
+    prefix = "[NWR EXPIRED]" if kind == "end" else "[NWR]"
+    if len(area_lines) >= 3:
+        area_summary = f"{len(area_lines)} areas" + (f" ({freq} MHz)" if freq else "")
+    else:
+        area_summary = areas_human
+    subject = f"{prefix} {event_name} {dash} {area_summary}"
+
+    lines = []
+    if kind == "end":
+        if issue_local and expires_local:
+            lead = (
+                f"The {event_name} issued by {org_mid} at "
+                f"{issue_local.strftime('%H:%M')} local time on "
+                f"{issue_local.strftime('%Y/%m/%d')} has EXPIRED at "
+                f"{expires_local.strftime('%H:%M')} local time for the following areas:"
+            )
+        elif expires_local:
+            lead = (
+                f"The {event_name} issued by {org_mid} has EXPIRED at "
+                f"{expires_local.strftime('%H:%M')} local time on "
+                f"{expires_local.strftime('%Y/%m/%d')} for the following areas:"
+            )
+        else:
+            lead = f"The {event_name} issued by {org_mid} has EXPIRED for the following areas:"
+    else:
+        article = _indefinite_article(event_name)
+        if issue_local:
+            lead = (
+                f"{org_title} has issued {article} {event_name} at "
+                f"{issue_local.strftime('%H:%M')} local time on "
+                f"{issue_local.strftime('%Y/%m/%d')} for the following areas:"
+            )
+        else:
+            lead = f"{org_title} has issued {article} {event_name} for the following areas:"
+
+    lines.extend(textwrap.wrap(lead, width=wrap_width or 72))
+    lines.append("")
+    if area_lines:
+        lines.extend(area_lines)
+    else:
+        lines.append("(none)")
+
+    if kind != "end" and purge_code:
+        dur = _format_purge_hhmm(purge_code)
+        lines.append("")
+        if expires_local:
+            lines.append(f"This weather alert is in effect for the next {dur} hours")
+            lines.append(f"(expires at {expires_local.strftime('%H:%M')} local time).")
+        else:
+            lines.append(f"This weather alert is in effect for the next {dur} hours.")
+
+    lines.append("")
+    st_label = station or "unknown"
     if freq:
-        lines.append(f"Channel: {freq} MHz")
-    if issue_utc:
-        lines.append(f"Effective (UTC): {issue_utc}")
-    if expires_utc:
-        lines.append(f"Expires (UTC):   {expires_utc}")
-    if purge:
-        lines.append(f"Duration (HHMM): +{purge}")
-    lines.append(f"SAME header:     {raw}")
+        lines.append(f"Issuing station: {st_label} ({freq} MHz)")
+    else:
+        lines.append(f"Issuing station: {st_label}")
+    if raw:
+        lines.append(f"SAME header: {raw}")
     if extension:
         lines.append("")
         lines.append(f"Listen live on MeshPhone: dial {extension}")
