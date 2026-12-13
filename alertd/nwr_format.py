@@ -413,23 +413,19 @@ def build_alert_message(
         lines.append("")
         lines.append(f"Listen live on MeshPhone: dial {extension}")
 
+    credit_parts = ["NWR-Hub (github.com/gm1ymi/NWR-Hub)"]
+    if host_callsign:
+        credit_parts.append(f"Host: {host_callsign}")
+    if info_email:
+        credit_parts.append(info_email)
+
     lines += [
         "",
-        "----------",
-        "Disclaimer: Timeliness of this alert cannot be guaranteed, due to the",
-        "store-and-forward processes used in message forwarding. Timeliness can",
-        "only be guaranteed through direct reception of the Over The Air signal",
-        "from the NOAA Weather Radio transmitter. These alerts via Mesh networking",
-        "or packet radio should not be relied upon for the safety of life or",
-        "property.",
-        "----------",
-        "Powered by NWR-Hub - https://github.com/gm1ymi/NWR-Hub",
+        "---",
+        "NOTICE: Store-and-forward delivery may be delayed; not for life or",
+        "property safety. Rely on direct OTA NOAA Weather Radio for warnings.",
+        " | ".join(credit_parts),
     ]
-    if host_callsign:
-        lines.append(f"This NOAA WX receiver hosted by {host_callsign}")
-    if info_email:
-        lines.append(f"More info: {info_email}")
-    lines.append("----------")
 
     if ascii_mode:
         subject = to_ascii(subject)

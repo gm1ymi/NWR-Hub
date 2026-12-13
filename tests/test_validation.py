@@ -465,10 +465,10 @@ class TestSameParserAndMailer(unittest.TestCase):
         self.assertIn("036043 Herkimer County, NY", received[0])
         self.assertIn("has EXPIRED", received[0])
         self.assertIn("Listen live on MeshPhone: dial 555-4902 (4902 locally)", received[0])
-        self.assertIn("Disclaimer: Timeliness of this alert cannot be guaranteed", received[0])
-        self.assertIn("Powered by NWR-Hub - https://github.com/gm1ymi/NWR-Hub", received[0])
-        self.assertIn("This NOAA WX receiver hosted by N0CALL", received[0])
-        self.assertIn("More info: n0call@example.com", received[0])
+        self.assertIn("NOTICE: Store-and-forward delivery may be delayed", received[0])
+        self.assertIn("NWR-Hub (github.com/gm1ymi/NWR-Hub)", received[0])
+        self.assertIn("Host: N0CALL", received[0])
+        self.assertIn("n0call@example.com", received[0])
 
 
 class TestPacketBBS(unittest.TestCase):
@@ -681,10 +681,10 @@ class TestPacketBBS(unittest.TestCase):
         self.assertIn("036043 Herkimer County, NY", items["body"])
         self.assertIn("This weather alert is in effect for the next 00:30 hours", items["body"])
         self.assertIn("Listen live on MeshPhone: dial 555-4902 (4902 locally)", items["body"])
-        self.assertIn("Disclaimer: Timeliness of this alert cannot be guaranteed", items["body"])
-        self.assertIn("Powered by NWR-Hub - https://github.com/gm1ymi/NWR-Hub", items["body"])
-        self.assertIn("This NOAA WX receiver hosted by N0CALL", items["body"])
-        self.assertIn("More info: n0call@example.com", items["body"])
+        self.assertIn("NOTICE: Store-and-forward delivery may be delayed", items["body"])
+        self.assertIn("NWR-Hub (github.com/gm1ymi/NWR-Hub)", items["body"])
+        self.assertIn("Host: N0CALL", items["body"])
+        self.assertIn("n0call@example.com", items["body"])
         self.assertEqual(items["bye"], "B")
         # Verified Telnet IAC replies (DONT 1, WONT 3) were sent back to JNOS
         self.assertEqual(bytes(iac_replies), bytes([255, 254, 1, 255, 252, 3]))
