@@ -24,6 +24,8 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -44,6 +46,8 @@ samed_mod = load_module("nwr_samed", os.path.join("samed", "nwr-samed.py"))
 mailer_mod = load_module("nwr_mailer", os.path.join("alertd", "nwr-mailer.py"))
 fmt_mod = load_module("nwr_format", os.path.join("alertd", "nwr_format.py"))
 bbs_mod = load_module("nwr_bbs", os.path.join("alertd", "nwr-bbs.py"))
+aam_mod = load_module("nwr_aam", os.path.join("alertd", "nwr-aam.py"))
+aam_httpd_mod = load_module("nwr_aam_httpd", os.path.join("alertd", "nwr-aam-httpd.py"))
 
 
 def make_test_yaml(path, deployment="separate", ivr_extension="4900"):
@@ -758,6 +762,127 @@ class TestPacketBBS(unittest.TestCase):
         self.assertEqual(res.stdout.count("SB WXM45@WXALRT"), 2)
 
 
+class TestAREDNAAM(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="nwr-aam-")
+        self.cfg_path = os.path.join(self.tmp, "nwr.yaml")
+        self.aam_dir = os.path.join(self.tmp, "aam")
+        self.db_path = os.path.join(self.tmp, "alerts.db")
+        make_test_yaml(self.cfg_path)
+        with open(self.cfg_path, "a", encoding="utf-8") as f:
+            f.write(
+                f"\nemail:\n  enabled: false\n"
+                f"aam:\n  enabled: true\n  output_dir: \"{self.aam_dir}\"\n"
+                f"  group_file: \"wx.txt\"\n  per_county_files: false\n"
+                f"  http_host: \"127.0.0.1\"\n  http_port: 0\n"
+            )
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_aam_lifecycle_and_http_server(self):
+        cfg = gen_mod.load_yaml(self.cfg_path)
+        t0 = datetime(2026, 12, 8, 18, 1, tzinfo=timezone.utc)
+        proc = samed_mod.SameProcessor(
+            db_path=self.db_path,
+            counties=["036043"],
+            config_path=self.cfg_path,
+            cfg=cfg,
+            test_mode=False,
+            sync_mail=True,
+        )
+        try:
+            # Post two overlapping active alerts (+0030 and +0100)
+            proc.process_line(
+                "[162.425] EAS: ZCZC-WXR-TOR-036043+0030-3421800-KALY/NWS-", now=t0
+            )
+            proc.process_line(
+                "[162.425] EAS: ZCZC-WXR-FFW-236043+0100-3421800-KALY/NWS-", now=t0
+            )
+
+            wx_path = os.path.join(self.aam_dir, "wx.txt")
+            self.assertTrue(os.path.exists(wx_path))
+            with open(wx_path, encoding="ascii") as f:
+                content = f.read()
+            self.assertIn("[NWR] TORNADO WARNING - Herkimer County, NY", content)
+            self.assertIn("[NWR] FLASH FLOOD WARNING - N Herkimer County, NY", content)
+            self.assertIn("Dial MeshPhone 555-4902", content)
+
+            # Serve via built-in HTTP server and verify GET + security rejections
+            srv = aam_httpd_mod.create_server("127.0.0.1", 0, self.aam_dir)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/aam/wx.txt", timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    body = resp.read().decode("ascii")
+                    self.assertIn("TORNADO WARNING", body)
+                    self.assertIn("FLASH FLOOD WARNING", body)
+
+                # Directory listing & traversal must return 404
+                for bad_path in ("/aam/", "/aam/../nwr.yaml", "/nwr.yaml", "/etc/passwd"):
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        urllib.request.urlopen(f"http://127.0.0.1:{port}{bad_path}", timeout=5)
+                    self.assertEqual(ctx.exception.code, 404)
+                    ctx.exception.close()
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                t.join(timeout=3)
+
+            # After 40 minutes: TOR (+0030) expires, FFW (+0100) stays active
+            proc.check_expiries(now=t0 + timedelta(minutes=40))
+            with open(wx_path, encoding="ascii") as f:
+                mid = f.read()
+            self.assertNotIn("TORNADO WARNING", mid)
+            self.assertIn("FLASH FLOOD WARNING", mid)
+
+            # After 70 minutes: both expired -> wx.txt cleared to 0 bytes
+            proc.check_expiries(now=t0 + timedelta(minutes=70))
+            with open(wx_path, encoding="ascii") as f:
+                cleared = f.read()
+            self.assertEqual(cleared, "")
+        finally:
+            proc.close()
+
+    def test_aam_per_county_files_when_enabled(self):
+        with open(self.cfg_path, encoding="utf-8") as f:
+            text = f.read().replace("per_county_files: false", "per_county_files: true")
+        with open(self.cfg_path, "w", encoding="utf-8") as f:
+            f.write(text)
+        cfg = gen_mod.load_yaml(self.cfg_path)
+        t0 = datetime(2026, 12, 8, 18, 1, tzinfo=timezone.utc)
+        proc = samed_mod.SameProcessor(
+            db_path=self.db_path,
+            counties=["036043"],
+            config_path=self.cfg_path,
+            cfg=cfg,
+            test_mode=False,
+            sync_mail=True,
+        )
+        try:
+            proc.process_line(
+                "[162.425] EAS: ZCZC-WXR-SVR-236043+0030-3421800-KALY/NWS-", now=t0
+            )
+            county_file = os.path.join(self.aam_dir, "036043.txt")
+            self.assertTrue(os.path.exists(county_file))
+            with open(county_file, encoding="ascii") as f:
+                self.assertIn("SEVERE THUNDERSTORM WARNING", f.read())
+
+            # Clear on expiry
+            aam_mod.update_aam_files(
+                cfg=cfg,
+                db_path=self.db_path,
+                config_path=self.cfg_path,
+                now_utc=t0 + timedelta(minutes=45),
+            )
+            with open(county_file, encoding="ascii") as f:
+                self.assertEqual(f.read(), "")
+        finally:
+            proc.close()
+
+
 class TestShellScripts(unittest.TestCase):
     def test_bash_syntax(self):
         scripts = [
@@ -778,20 +903,23 @@ class TestShellScripts(unittest.TestCase):
         airband = slurp("systemd", "nwr-airband.service")
         samed = slurp("systemd", "nwr-samed.service")
         onech = slurp("systemd", "nwr-one-channel@.service")
+        aam_svc = slurp("systemd", "nwr-aam.service")
         ast_build = slurp("build-asterisk.sh")
 
-        for text in (airband, samed, onech, ast_build):
+        for text in (airband, samed, onech, aam_svc, ast_build):
             self.assertIn("NoNewPrivileges=yes", text)
             self.assertIn("ProtectSystem=strict", text)
             self.assertIn("ProtectHome=yes", text)
             self.assertIn("PrivateTmp=yes", text)
             self.assertIn("CapabilityBoundingSet=", text)
 
-        # SDR capture units must keep /dev/bus/usb access; samed & asterisk do not need devices
+        # SDR capture units must keep /dev/bus/usb access; samed, aam, & asterisk do not
         self.assertNotIn("PrivateDevices=yes", airband)
         self.assertNotIn("PrivateDevices=yes", onech)
         self.assertIn("PrivateDevices=yes", samed)
         self.assertIn("ReadWritePaths=/var/lib/nwr", samed)
+        self.assertIn("PrivateDevices=yes", aam_svc)
+        self.assertIn("DynamicUser=yes", aam_svc)
         self.assertIn("PrivateDevices=yes", ast_build)
         self.assertIn("ReadWritePaths=/var/lib/asterisk /var/log/asterisk /var/spool/asterisk", ast_build)
 

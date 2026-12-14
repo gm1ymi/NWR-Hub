@@ -69,6 +69,20 @@ Alongside (or instead of) SMTP email, `nwr-samed` can log into a **JNOS** or **B
      --config /opt/nwr/nwr.yaml
    ```
 
+### Optional AREDN Alert Messages (AAM) Banner Server
+`NWR-Hub` can also maintain live plain-text banner files (default `wx.txt`) for **AREDN Alert Messages** and serve them via a built-in hardened read-only HTTP server (`nwr-aam.service`, port `8088`):
+1. In `nwr.yaml`, set `aam.enabled: true` (uses `group_file: "wx.txt"`, `per_county_files: false`, `http_port: 8088` by default).
+2. Enable the AAM server and restart `nwr-samed`:
+   ```bash
+   sudo systemctl enable --now nwr-aam.service
+   sudo systemctl restart nwr-samed.service
+   ```
+3. On each AREDN mesh node (**Advanced Configuration**):
+   - Set **Local Message URL** (`alerts.localpath`) to `http://<nwr-hub-host>:8088/aam`
+   - Add **`wx`** to **Message Groups** (`alerts.groups`)
+   - Set a short local poll interval (e.g. 5–15 minutes) for timely weather banners.
+4. Active alerts appear automatically at the top of node status pages and clear automatically when their purge time expires.
+
 ### 3. Deploy on Raspberry Pi 4 (Raspberry Pi OS 64-bit, Bookworm/Trixie)
 ```bash
 sudo ./install.sh
@@ -136,7 +150,9 @@ alertd/
   nwr_format.py              shared alert formatting, county/event lookup, ASCII wrapping
   nwr-mailer.py              SMTP mailer (STARTTLS / SMTPS / local relay, county & event names, extension)
   nwr-bbs.py                 JNOS / BPQ Telnet packet BBS bulletin poster (SB <callsign>@WXALRT)
-systemd/                     nwr-airband.service, nwr-one-channel@.service, nwr-samed.service, tmpfiles
+  nwr-aam.py                 AREDN Alert Messages (AAM) wx.txt banner updater (auto-clears on expiry)
+  nwr-aam-httpd.py           built-in read-only HTTP server for /aam/*.txt (port 8088)
+systemd/                     nwr-airband.service, nwr-one-channel@.service, nwr-samed.service, nwr-aam.service, tmpfiles
 tests/
   test_validation.py         offline validation suite
 ```

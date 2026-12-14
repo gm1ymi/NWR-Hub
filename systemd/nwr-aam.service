@@ -1,0 +1,35 @@
+[Unit]
+Description=NWR-Hub AREDN Alert Messages (AAM) read-only HTTP server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Runs as an ephemeral unprivileged user — cannot read /opt/nwr/.env or write disk
+DynamicUser=yes
+ExecStart=/usr/bin/python3 /opt/nwr/alertd/nwr-aam-httpd.py --config /opt/nwr/nwr.yaml
+Restart=always
+RestartSec=5
+
+# Systemd sandboxing (strict read-only static .txt server)
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

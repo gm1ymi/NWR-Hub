@@ -38,6 +38,7 @@ from nwr_config import load_yaml
 DEFAULT_CONFIG = os.path.join(ROOT, "nwr.yaml")
 DEFAULT_MAILER = os.path.join(ROOT, "alertd", "nwr-mailer.py")
 DEFAULT_BBS = os.path.join(ROOT, "alertd", "nwr-bbs.py")
+DEFAULT_AAM = os.path.join(ROOT, "alertd", "nwr-aam.py")
 
 # Optional leading channel tag like "[162.425] "
 FREQ_TAG_RE = re.compile(r"^\[(\d{3}\.\d{3})\]\s*")
@@ -184,9 +185,11 @@ class SameProcessor:
         sync_mail=False,
         mailer_path=DEFAULT_MAILER,
         bbs_path=DEFAULT_BBS,
+        aam_path=DEFAULT_AAM,
     ):
         self.cfg = cfg if cfg is not None else load_yaml_config(config_path)
         self.config_path = config_path
+        self.db_path = db_path
         self.db = init_db(db_path)
         self.db_lock = threading.Lock()
         self.counties = [str(c).strip() for c in (counties or []) if str(c).strip()]
@@ -196,6 +199,7 @@ class SameProcessor:
         self.sync_mail = bool(sync_mail or test_mode)
         self.mailer_path = mailer_path
         self.bbs_path = bbs_path
+        self.aam_path = aam_path
 
         email_cfg = self.cfg.get("email", {}) or {}
         self.email_enabled = bool(email_cfg.get("enabled", True))
@@ -211,6 +215,9 @@ class SameProcessor:
             if str(e).strip()
         ]
         self.bbs_post_on_expiry = bool(bbs_cfg.get("post_on_expiry", True))
+
+        aam_cfg = self.cfg.get("aam", {}) or {}
+        self.aam_enabled = bool(aam_cfg.get("enabled", False))
 
         self._mail_queue = queue.Queue()
         self._mail_thread = None
@@ -310,7 +317,17 @@ class SameProcessor:
             return False
         return True
 
-    def _notify_all(self, alert, kind="start"):
+    def _build_aam_cmd(self, now=None):
+        cmd = [sys.executable, self.aam_path, "--db", self.db_path]
+        if self.config_path and os.path.exists(self.config_path):
+            cmd += ["--config", self.config_path]
+        if now is not None:
+            cmd += ["--now", now.isoformat()]
+        if self.test_mode:
+            cmd.append("--test")
+        return cmd
+
+    def _notify_all(self, alert, kind="start", now=None):
         if self.email_enabled:
             if kind == "start" or self.notify_on_expiry:
                 cmd = self._build_notifier_cmd(self.mailer_path, alert, kind=kind)
@@ -321,6 +338,11 @@ class SameProcessor:
             cmd = self._build_notifier_cmd(self.bbs_path, alert, kind=kind)
             if self.test_mode:
                 print("  -> would post BBS:", " ".join(cmd), flush=True)
+            self._dispatch_cmd(cmd)
+        if self.aam_enabled:
+            cmd = self._build_aam_cmd(now=now)
+            if self.test_mode:
+                print("  -> would update AAM:", " ".join(cmd), flush=True)
             self._dispatch_cmd(cmd)
 
     def process_line(self, line: str, default_freq: str = "", now=None):
@@ -383,12 +405,16 @@ class SameProcessor:
             print("  -> outside filter, logged only", flush=True)
             return "logged"
 
-        self._notify_all(alert, kind="start")
+        self._notify_all(alert, kind="start", now=now)
         return "notified"
 
     def check_expiries(self, now=None):
         """Send expiry notifications for notified alerts whose expires_utc has passed."""
-        if not (self.notify_on_expiry or (self.bbs_enabled and self.bbs_post_on_expiry)):
+        if not (
+            self.notify_on_expiry
+            or (self.bbs_enabled and self.bbs_post_on_expiry)
+            or self.aam_enabled
+        ):
             return 0
         now_iso = (now or datetime.now(timezone.utc)).isoformat()
         with self.db_lock:
@@ -423,7 +449,7 @@ class SameProcessor:
                 f"EXPIRED {event} areas={areas} station={station} expired={expires_utc}",
                 flush=True,
             )
-            self._notify_all(alert, kind="end")
+            self._notify_all(alert, kind="end", now=now)
         return len(rows)
 
 

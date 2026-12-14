@@ -121,6 +121,20 @@ bbs:
   post_on_expiry: true
   timeout_sec: 15
 
+# Optional AREDN Alert Messages (AAM) banner server.
+# Point AREDN nodes' Local Message URL (alerts.localpath) to:
+#   http://<nwr-hub-host>:8088/aam
+# and subscribe nodes to the group name below ("wx"), then enable nwr-aam.service.
+aam:
+  enabled: false
+  output_dir: "/var/lib/nwr/aam"
+  group_file: "wx.txt"     # "wx.txt" (group) or "all.txt" (all nodes); lowercase only
+  per_county_files: false  # if true, also writes <0ssccc>.txt per affected county
+  http_host: "0.0.0.0"
+  http_port: 8088
+  events: []               # empty = inherit top-level events filter
+  exclude_events: []       # optional: e.g. ["RWT", "RMT"] to keep tests off banners
+
 # Optional county name overrides (5-digit SSCCC -> label).
 # All 3,295 U.S. counties/parishes/territories resolve automatically from the
 # bundled offline NWS table (alertd/us_fips.json), so leave this empty unless

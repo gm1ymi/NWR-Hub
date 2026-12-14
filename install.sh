@@ -40,7 +40,7 @@ udevadm control --reload-rules 2>/dev/null || true
 udevadm trigger 2>/dev/null || true
 
 id nwr >/dev/null 2>&1 || useradd -r -m -G audio,plugdev,dialout nwr
-mkdir -p /opt/nwr /var/lib/nwr /run/nwr
+mkdir -p /opt/nwr /var/lib/nwr /var/lib/nwr/aam /run/nwr
 
 cp -r capture feeder samed alertd tests generate-config.py nwr_config.py build-asterisk.sh install.sh .env.example README.md INSTALL.md /opt/nwr/
 if [ ! -f /opt/nwr/nwr.yaml ]; then
@@ -61,13 +61,16 @@ chmod +x \
     /opt/nwr/samed/nwr-samed.py \
     /opt/nwr/samed/nwr-same-bridge.py \
     /opt/nwr/alertd/nwr-mailer.py \
-    /opt/nwr/alertd/nwr-bbs.py
+    /opt/nwr/alertd/nwr-bbs.py \
+    /opt/nwr/alertd/nwr-aam.py \
+    /opt/nwr/alertd/nwr-aam-httpd.py
 
 chown -R nwr:nwr /opt/nwr /var/lib/nwr /run/nwr
 
 cp systemd/nwr-airband.service /etc/systemd/system/
 cp systemd/nwr-one-channel@.service /etc/systemd/system/
 cp systemd/nwr-samed.service /etc/systemd/system/
+cp systemd/nwr-aam.service /etc/systemd/system/
 cp systemd/nwr-tmpfiles.conf /etc/tmpfiles.d/nwr.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/nwr.conf || true
 systemctl daemon-reload

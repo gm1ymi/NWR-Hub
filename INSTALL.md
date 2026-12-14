@@ -155,6 +155,14 @@ Update these sections for your station (values below are examples — replace wi
      events: []
      exclude_events: []              # Nothing excluded by default
      post_on_expiry: true
+
+   aam:
+     enabled: false                  # Set true to publish AREDN Alert Messages (wx.txt)
+     output_dir: "/var/lib/nwr/aam"
+     group_file: "wx.txt"            # Nodes subscribe to group "wx" (or set "all.txt")
+     per_county_files: false         # Optional: also write <0ssccc>.txt per county
+     http_host: "0.0.0.0"
+     http_port: 8088
    ```
 
 ---
@@ -258,6 +266,8 @@ sudo -u nwr /opt/nwr/capture/nwr-one-channel.sh 162.425
 ### Option B — Full 7-Channel Production Services
 ```bash
 sudo systemctl enable --now nwr-airband.service nwr-samed.service
+# If aam.enabled: true in nwr.yaml, also enable the built-in AREDN AAM HTTP server:
+sudo systemctl enable --now nwr-aam.service
 ```
 
 Check live status and logs:
@@ -311,7 +321,14 @@ journalctl -u nwr-airband -u nwr-samed -f
      --config /opt/nwr/nwr.yaml
    ```
 
-5. **Live Over-the-Air SAME Test:**
+5. **Test AREDN Alert Messages (if `aam.enabled: true`):**
+   ```bash
+   sudo -u nwr python3 /opt/nwr/alertd/nwr-aam.py --config /opt/nwr/nwr.yaml
+   curl -i http://127.0.0.1:8088/aam/wx.txt
+   ```
+   On your AREDN node(s) (**Advanced Configuration**), set `alerts.localpath` to `http://<nwr-hub-host>:8088/aam`, add `wx` to **Message Groups**, and set a 5–15 minute poll interval.
+
+6. **Live Over-the-Air SAME Test:**
    Wait for Wednesday's NWS Required Weekly Test (`RWT`). Decoded headers are logged to `/var/lib/nwr/same.log` and stored in `/var/lib/nwr/alerts.db`, and matching alerts trigger email + JNOS/BPQ bulletins automatically.
 
 ---
@@ -325,9 +342,10 @@ sudo cp -r capture feeder samed alertd tests generate-config.py nwr_config.py /o
 sudo chown -R nwr:nwr /opt/nwr
 sudo chmod +x /opt/nwr/generate-config.py /opt/nwr/capture/*.sh /opt/nwr/capture/udp-send.py \
               /opt/nwr/feeder/*.py /opt/nwr/samed/*.py /opt/nwr/alertd/*.py
-sudo cp systemd/nwr-airband.service systemd/nwr-one-channel@.service systemd/nwr-samed.service /etc/systemd/system/
+sudo cp systemd/nwr-airband.service systemd/nwr-one-channel@.service systemd/nwr-samed.service systemd/nwr-aam.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl restart nwr-airband.service nwr-samed.service
+sudo systemctl try-restart nwr-aam.service
 ```
 *(Your `/opt/nwr/nwr.yaml` and `/opt/nwr/.env` remain untouched.)*
 
@@ -348,6 +366,8 @@ Recommended host-level steps on the Pi:
    sudo ufw default allow outgoing
    sudo ufw allow 22/tcp
    sudo ufw allow from <YOUR-PBX-IP> to any port 4569 proto udp
+   # If using AREDN AAM (nwr-aam.service), allow mesh nodes to fetch /aam/wx.txt:
+   sudo ufw allow 8088/tcp
    sudo ufw enable
    ```
 2. **Enable automatic Debian security patches:**
