@@ -48,6 +48,9 @@ FREQ_TAG_RE = re.compile(r"^\[(\d{3}\.\d{3})\]\s*")
 SAME_RE = re.compile(
     r"ZCZC-([A-Z]{3})-([A-Z]{3})-([0-9-]+)\+(\d{4})-(\d{3})(\d{4})-([^-]{1,8})-"
 )
+FIPS_RE = re.compile(r"^\d{6}$")
+EVENT_RE = re.compile(r"^[A-Z]{3}$")
+_STRAY_CHARS = " \t\r\n\u00a0\ufeff\"'\u201c\u201d\u2018\u2019"
 
 
 def parse_header(line, now=None):
@@ -110,6 +113,118 @@ def resolve_issue_datetime(jday: int, hour: int, minute: int, now=None) -> datet
             continue
     # Pick the candidate closest in time to now (handles Dec 31 / Jan 1 boundary cleanly).
     return min(candidates, key=lambda d: abs((d - now).total_seconds()))
+
+
+def _strip_stray_wrapping(text: str) -> str:
+    """Strip Unicode whitespace (including NBSP/BOM) and stray straight/curly quotes."""
+    cleaned = text
+    while True:
+        nxt = cleaned.strip(_STRAY_CHARS)
+        if nxt == cleaned:
+            return cleaned
+        cleaned = nxt
+
+
+def sanitize_counties(raw_counties, err_stream=None):
+    """Normalize configured counties list and warn loudly on malformed FIPS entries.
+
+    Catches common YAML copy-paste hazards:
+    - Non-breaking spaces (\\u00a0) or curly/smart quotes leaving literal quotes in strings.
+    - Unquoted leading-zero FIPS codes parsed by YAML 1.1 as octal integers (e.g. 036043 -> 15395).
+    - Non-6-digit FIPS typos.
+    """
+    err = err_stream if err_stream is not None else sys.stderr
+    result = []
+    for raw in raw_counties or []:
+        if raw is None:
+            continue
+        if isinstance(raw, bool):
+            print(
+                f"WARNING: invalid counties FIPS entry {raw!r} "
+                f'(expected a quoted 6-digit PSSCCC code like "036043").',
+                file=err,
+                flush=True,
+            )
+            result.append(str(raw))
+            continue
+        if isinstance(raw, int):
+            oct_code = f"0{raw:o}" if raw >= 0 else ""
+            if len(oct_code) == 6:
+                print(
+                    f"WARNING: counties entry {raw!r} was parsed as an integer "
+                    f"(missing quotes in nwr.yaml? YAML 1.1 parses unquoted {oct_code} "
+                    f'as octal {raw}). Quote FIPS codes as strings like "{oct_code}".',
+                    file=err,
+                    flush=True,
+                )
+            else:
+                print(
+                    f"WARNING: counties entry {raw!r} was parsed as an integer "
+                    f'(missing quotes in nwr.yaml?). Quote 6-digit FIPS codes like "036043".',
+                    file=err,
+                    flush=True,
+                )
+            result.append(str(raw))
+            continue
+
+        text = str(raw)
+        ascii_trimmed = text.strip(" \t\r\n")
+        if not ascii_trimmed:
+            continue
+        cleaned = _strip_stray_wrapping(text)
+        if not cleaned:
+            continue
+
+        if cleaned != ascii_trimmed and FIPS_RE.match(cleaned):
+            print(
+                f"WARNING: counties entry {text!r} contained stray quotes or non-ASCII "
+                f"whitespace; sanitized to {cleaned!r}. Clean up nwr.yaml to silence this warning.",
+                file=err,
+                flush=True,
+            )
+        elif not FIPS_RE.match(cleaned):
+            print(
+                f"WARNING: invalid counties FIPS entry {text!r} "
+                f'(expected a quoted 6-digit PSSCCC code like "036043"); '
+                f"it will not match standard SAME alerts.",
+                file=err,
+                flush=True,
+            )
+        result.append(cleaned)
+    return result
+
+
+def sanitize_events(raw_events, label="events", err_stream=None):
+    """Normalize configured 3-letter SAME event filter codes and warn on bad entries."""
+    err = err_stream if err_stream is not None else sys.stderr
+    result = []
+    for raw in raw_events or []:
+        if raw is None:
+            continue
+        text = str(raw)
+        ascii_trimmed = text.strip(" \t\r\n")
+        if not ascii_trimmed:
+            continue
+        cleaned = _strip_stray_wrapping(text).upper()
+        if not cleaned:
+            continue
+
+        if cleaned != ascii_trimmed.upper() and EVENT_RE.match(cleaned):
+            print(
+                f"WARNING: {label} entry {text!r} contained stray quotes or non-ASCII "
+                f"whitespace; sanitized to {cleaned!r}. Clean up nwr.yaml to silence this warning.",
+                file=err,
+                flush=True,
+            )
+        elif not EVENT_RE.match(cleaned):
+            print(
+                f"WARNING: invalid {label} entry {text!r} "
+                f'(expected a 3-letter SAME event code like "TOR" or "SVR").',
+                file=err,
+                flush=True,
+            )
+        result.append(cleaned)
+    return result
 
 
 def fips_matches(alert_area: str, configured_counties) -> bool:
@@ -192,8 +307,8 @@ class SameProcessor:
         self.db_path = db_path
         self.db = init_db(db_path)
         self.db_lock = threading.Lock()
-        self.counties = [str(c).strip() for c in (counties or []) if str(c).strip()]
-        self.events = [str(e).strip().upper() for e in (events or []) if str(e).strip()]
+        self.counties = sanitize_counties(counties)
+        self.events = sanitize_events(events, label="events")
         self.notify_on_expiry = bool(notify_on_expiry)
         self.test_mode = bool(test_mode)
         self.sync_mail = bool(sync_mail or test_mode)
@@ -206,14 +321,10 @@ class SameProcessor:
 
         bbs_cfg = self.cfg.get("bbs", {}) or {}
         self.bbs_enabled = bool(bbs_cfg.get("enabled", False))
-        self.bbs_events = [
-            str(e).strip().upper() for e in (bbs_cfg.get("events") or []) if str(e).strip()
-        ]
-        self.bbs_exclude_events = [
-            str(e).strip().upper()
-            for e in (bbs_cfg.get("exclude_events") or [])
-            if str(e).strip()
-        ]
+        self.bbs_events = sanitize_events(bbs_cfg.get("events"), label="bbs.events")
+        self.bbs_exclude_events = sanitize_events(
+            bbs_cfg.get("exclude_events"), label="bbs.exclude_events"
+        )
         self.bbs_post_on_expiry = bool(bbs_cfg.get("post_on_expiry", True))
 
         aam_cfg = self.cfg.get("aam", {}) or {}

@@ -13,7 +13,9 @@ Validates:
   5. Bash syntax checks on all shell scripts.
 """
 import array
+from contextlib import redirect_stderr
 import importlib.util
+import io
 import math
 import os
 import shutil
@@ -319,6 +321,58 @@ class TestSameParserAndMailer(unittest.TestCase):
         self.assertTrue(samed_mod.fips_matches("036043", ["236043"]))
         self.assertTrue(samed_mod.fips_matches("000000", ["036043"]))
         self.assertFalse(samed_mod.fips_matches("036077", ["036043"]))
+
+    def test_county_and_event_sanitization_warnings(self):
+        # Valid entries produce zero warnings
+        clean_err = io.StringIO()
+        self.assertEqual(
+            samed_mod.sanitize_counties(["036043", " 025003 "], err_stream=clean_err),
+            ["036043", "025003"],
+        )
+        self.assertEqual(clean_err.getvalue(), "")
+
+        # NBSP + literal quotes, smart quotes, YAML 1.1 octal integer (0o36043 == 15395), and typo
+        err = io.StringIO()
+        cleaned = samed_mod.sanitize_counties(
+            ['\u00a0"036043"', "\u201c025003\u201d", 15395, "03604"],
+            err_stream=err,
+        )
+        self.assertEqual(cleaned, ["036043", "025003", "15395", "03604"])
+        warn_text = err.getvalue()
+        self.assertIn("sanitized to '036043'", warn_text)
+        self.assertIn("sanitized to '025003'", warn_text)
+        self.assertIn("octal 15395", warn_text)
+        self.assertIn('"036043"', warn_text)
+        self.assertIn("invalid counties FIPS entry '03604'", warn_text)
+
+        # Events sanitization: strips stray NBSP/quotes and warns on invalid 3-letter code
+        ev_err = io.StringIO()
+        cleaned_ev = samed_mod.sanitize_events(
+            ["TOR", '\u00a0"rwt"', "TORNADO"], label="events", err_stream=ev_err
+        )
+        self.assertEqual(cleaned_ev, ["TOR", "RWT", "TORNADO"])
+        self.assertIn("sanitized to 'RWT'", ev_err.getvalue())
+        self.assertIn("invalid events entry 'TORNADO'", ev_err.getvalue())
+
+        # SameProcessor end-to-end: NBSP-corrupted county still matches after warning + sanitization
+        db_path = os.path.join(self.tmp, "sanitize.db")
+        stderr_buf = io.StringIO()
+        with redirect_stderr(stderr_buf):
+            proc = samed_mod.SameProcessor(
+                db_path=db_path,
+                counties=['\u00a0"036043"'],
+                events=["\u201cRWT\u201d"],
+                config_path=self.cfg_path,
+                test_mode=True,
+            )
+        try:
+            self.assertIn("sanitized to '036043'", stderr_buf.getvalue())
+            self.assertIn("sanitized to 'RWT'", stderr_buf.getvalue())
+            now = datetime(2026, 12, 14, 1, 7, tzinfo=timezone.utc)
+            line = "[162.425] EAS: ZCZC-WXR-RWT-036043+0015-3480107-KALY/NWS-"
+            self.assertEqual(proc.process_line(line, now=now), "notified")
+        finally:
+            proc.close()
 
     def test_year_boundary_and_rollover_dedup(self):
         # Alert issued Dec 31 23:55 UTC, received Jan 1 00:02 UTC -> must resolve to previous year
