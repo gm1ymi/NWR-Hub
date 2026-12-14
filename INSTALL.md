@@ -326,7 +326,7 @@ journalctl -u nwr-airband -u nwr-samed -f
    sudo -u nwr python3 /opt/nwr/alertd/nwr-aam.py --config /opt/nwr/nwr.yaml
    curl -i http://127.0.0.1:8088/aam/wx.txt
    ```
-   On your AREDN node(s) (**Advanced Configuration**), set `alerts.localpath` to `http://<nwr-hub-host>:8088/aam`, add `wx` to **Message Groups**, and set a 5–15 minute poll interval.
+   On your AREDN node(s) (**Advanced Configuration**), set `aredn.@alerts[0].localpath` to `http://<nwr-hub-host>:8088/aam`, add `wx` to `aredn.@alerts[0].groups`, and set `aredn.@alerts[0].pollrate` in **hours** (e.g., `0.1` for 6 minutes or `0.25` for 15 minutes).
 
 6. **Live Over-the-Air SAME Test:**
    Wait for Wednesday's NWS Required Weekly Test (`RWT`). Decoded headers are logged to `/var/lib/nwr/same.log` and stored in `/var/lib/nwr/alerts.db`, and matching alerts trigger email + JNOS/BPQ bulletins automatically.
