@@ -27,7 +27,7 @@ if HERE not in sys.path:
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from nwr_config import load_yaml
+from nwr_config import load_yaml, sanitize_ota_text
 from nwr_format import (
     build_alert_message,
     load_county_names,
@@ -71,15 +71,27 @@ PRESETS = {
 
 
 class TelnetSession:
-    """Minimal raw-socket Telnet client with IAC negotiation & prompt expect."""
+    """Minimal raw-socket Telnet client with IAC negotiation, prompt expect, and overall deadline."""
 
-    def __init__(self, host: str, port: int, timeout: float = 15.0):
-        self.sock = socket.create_connection((host, port), timeout=timeout)
-        self.sock.settimeout(timeout)
-        self.default_timeout = timeout
+    def __init__(self, host: str, port: int, timeout: float = 15.0, max_duration: float = None):
+        self.default_timeout = float(timeout)
+        self._overall_deadline = (
+            time.monotonic() + float(max_duration) if max_duration is not None else None
+        )
+        connect_timeout = self._effective_timeout(self.default_timeout)
+        self.sock = socket.create_connection((host, port), timeout=connect_timeout)
+        self.sock.settimeout(connect_timeout)
         self._buf = ""
         self._iac_state = 0  # 0=data, 1=IAC, 2=cmd(DO/DONT/WILL/WONT), 3=SB, 4=SB_IAC
         self._iac_cmd = 0
+
+    def _effective_timeout(self, step_timeout: float) -> float:
+        if self._overall_deadline is None:
+            return step_timeout
+        rem = self._overall_deadline - time.monotonic()
+        if rem <= 0:
+            raise TimeoutError("BBS session exceeded overall time limit")
+        return min(step_timeout, rem)
 
     def close(self):
         try:
@@ -134,7 +146,8 @@ class TelnetSession:
 
     def expect(self, pattern: str, timeout: float = None) -> str:
         rx = re.compile(pattern, re.IGNORECASE | re.MULTILINE)
-        deadline = time.monotonic() + (timeout if timeout is not None else self.default_timeout)
+        step_timeout = timeout if timeout is not None else self.default_timeout
+        deadline = time.monotonic() + self._effective_timeout(step_timeout)
         while True:
             m = rx.search(self._buf)
             if m:
@@ -156,16 +169,18 @@ class TelnetSession:
             self._buf += self._process_bytes(chunk)
 
     def send_line(self, line: str):
-        data = (line + "\r\n").encode("ascii", "ignore")
+        clean = sanitize_ota_text(line)
+        data = (clean + "\r\n").encode("ascii", "ignore")
         self.sock.sendall(data)
 
 
 def escape_body_lines(body: str):
-    """Prepare body lines so no content line can prematurely trigger /EX or Ctrl-Z."""
+    """Prepare body lines so no content line can prematurely trigger /EX or control codes."""
     safe = []
-    for line in body.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+    for raw_line in body.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = sanitize_ota_text(raw_line)
         stripped = line.lstrip().lower()
-        if stripped.startswith("/ex") or line.startswith("\x1a"):
+        if stripped.startswith("/ex"):
             safe.append(" " + line)
         else:
             safe.append(line)
@@ -188,12 +203,14 @@ def post_bulletin(
     body: str,
     bbs_command: str = "",
     timeout: float = 15.0,
+    max_duration: float = None,
 ):
     """Connect to a JNOS or BPQ Telnet BBS and post an SB bulletin."""
     preset = PRESETS.get(bbs_type.lower(), PRESETS["jnos"])
     sb_target = f"{to_addr}@{at_domain}" if at_domain else to_addr
+    overall = max_duration if max_duration is not None else max(30.0, float(timeout) * 8.0)
 
-    with TelnetSession(host, port, timeout=timeout) as sess:
+    with TelnetSession(host, port, timeout=timeout, max_duration=overall) as sess:
         sess.expect(preset["login_re"])
         sess.send_line(callsign)
 
@@ -276,6 +293,7 @@ def main():
 
     extension = args.extension or resolve_extension(args.freq, cfg)
     host_callsign, info_email = resolve_host_attribution(cfg)
+    tz_name = str(cfg.get("timezone", "") or "").strip()
     subject, body = build_alert_message(
         kind=args.kind,
         org=args.org,
@@ -291,6 +309,7 @@ def main():
         host_callsign=host_callsign,
         info_email=info_email,
         county_names=county_names,
+        tz_name=tz_name,
         ascii_mode=True,
         max_subject=60,
         wrap_width=78,

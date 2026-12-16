@@ -1,8 +1,8 @@
 # NWR-Hub configuration — fill in the values marked FILL IN, then run:
 #   ./generate-config.py
 # Everything in this kit (Asterisk dialplan, MusicOnHold, IAX2 trunk,
-# RTLSDR-Airband config, SAME decoder, email & packet BBS) reads from this file.
-# Do NOT put SMTP or BBS passwords here — put those in .env (see .env.example).
+# RTLSDR-Airband config, SAME decoder, email, packet BBS & AREDN AAM) reads from this file.
+# Do NOT put secrets (IAX_SECRET, SMTP_PASS, BBS_PASS) here — put those in .env (see .env.example).
 
 # Your MeshPhone PBX's 3-digit office code (first 3 digits of your
 # 7-digit MeshPhone numbers). FILL IN.
@@ -15,12 +15,12 @@ deployment: separate
 
 # IAX2 trunk settings (used when deployment: separate).
 # Both sides are generated into generated/iax_nwr_pbx.conf and generated/iax_nwr_hub.conf.
+# Set the shared secret in /opt/nwr/.env as IAX_SECRET (never commit secrets; avoid ';' in secret).
 nwr_hub_host: "nwr-hub.local.mesh"
 nwr_hub_callsign: "NWR-HUB"
 iax_trunk_name: "nwr-hub"
 pbx_host: "pbx.local.mesh"
 pbx_callsign: "MY-PBX"
-iax_secret: "CHANGE-ME"
 
 # Seven free 4-digit extensions, one per NWR channel, in the block you
 # use for local utilities (speaking clock, echo test, etc.).
@@ -89,12 +89,28 @@ same_frequencies: []
 # SAME alert filter: 6-digit FIPS codes (PSSCCC) for your county/counties
 # (look up your county codes at https://www.weather.gov/nwr).
 # Using leading "0" (whole county) automatically matches partial-county subdivisions (1..9).
-# Nationwide alerts (000000) always match.
+# Nationwide alerts (000000) always match. Use ["*"] to explicitly match all areas;
+# an empty list [] fails closed.
 # Event types: empty [] = all events; or restrict e.g. ["TOR", "SVR", "FFW", "WSW", "RWT"].
 counties:
   - "036043"   # Example: Herkimer County, NY — replace with your 6-digit FIPS code(s)
 events: []
 notify_on_expiry: true
+
+# IANA timezone for alert timestamps and AAM banners (e.g. "America/New_York",
+# "America/Chicago", "America/Denver", "America/Los_Angeles"). Leave "" to use host tz.
+timezone: ""
+
+# Require at least N identical copies of the 3-burst SAME header before alerting
+# (2 prevents single-copy OTA bit flips from generating false alerts; 1 for weak signals).
+same_min_votes: 2
+
+# Suppress stale "EXPIRED" email/BBS floods for alerts that expired longer ago than
+# this many minutes during daemon downtime (AAM banners still update cleanly).
+expiry_grace_minutes: 30
+
+# Retain expired alert history in alerts.db for this many days before pruning.
+db_retention_days: 90
 
 # Notification channels — email and packet BBS run independently so an
 # internet/SMTP outage never blocks local JNOS/BPQ bulletin delivery.

@@ -20,11 +20,13 @@ import math
 import os
 import shutil
 import socket
+import sqlite3
+import ssl
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
-import time
 import unittest
 import urllib.error
 import urllib.request
@@ -41,10 +43,12 @@ def load_module(name, rel_path):
     return mod
 
 
+cfg_mod = load_module("nwr_config_test", "nwr_config.py")
 gen_mod = load_module("generate_config", "generate-config.py")
 moh_mod = load_module("nwr_moh", os.path.join("feeder", "nwr-moh.py"))
 ivr_mod = load_module("build_ivr_prompt", os.path.join("feeder", "build-ivr-prompt.py"))
 samed_mod = load_module("nwr_samed", os.path.join("samed", "nwr-samed.py"))
+bridge_mod = load_module("nwr_same_bridge", os.path.join("samed", "nwr-same-bridge.py"))
 mailer_mod = load_module("nwr_mailer", os.path.join("alertd", "nwr-mailer.py"))
 fmt_mod = load_module("nwr_format", os.path.join("alertd", "nwr_format.py"))
 bbs_mod = load_module("nwr_bbs", os.path.join("alertd", "nwr-bbs.py"))
@@ -134,7 +138,11 @@ class TestConfigGenerator(unittest.TestCase):
         self.assertIn("cachertclasses=yes", moh)
         self.assertEqual(moh.count("mode=custom"), 7)
         self.assertEqual(moh.count("format=slin"), 7)
-        self.assertIn("application=/opt/nwr/feeder/nwr-moh.py --config /opt/nwr/nwr.yaml 162.425", moh)
+        self.assertIn(
+            "application=/opt/nwr/feeder/nwr-moh.py --host 127.0.0.1 --port 16401 --rate 16000 --format f32le 162.425",
+            moh,
+        )
+        self.assertNotIn("--config", moh)
 
         with open(os.path.join(out_dir, "extensions_nwr_hub.conf"), encoding="utf-8") as f:
             ext_hub = f.read()
@@ -173,6 +181,36 @@ class TestConfigGenerator(unittest.TestCase):
         self.assertIn("username=N0CALL-PBX", iax_pbx)
         self.assertIn("[N0CALL-PBX]", iax_hub)
         self.assertIn("context=nwr", iax_hub)
+        # Issue #5: generated IAX2 secret files must not be world-readable (0640)
+        for secret_name in ("iax_nwr_pbx.conf", "iax_nwr_hub.conf"):
+            mode = stat.S_IMODE(os.stat(os.path.join(out_dir, secret_name)).st_mode)
+            self.assertEqual(mode, 0o640)
+
+    def test_iax_secret_from_env_and_fallback_yaml_safety(self):
+        # Issue #5: IAX_SECRET in .env takes precedence over nwr.yaml and warns on ';'
+        cfg_path = os.path.join(self.tmp, "env-nwr.yaml")
+        env_path = os.path.join(self.tmp, ".env")
+        out_dir = os.path.join(self.tmp, "out-env")
+        make_test_yaml(cfg_path)
+        with open(env_path, "w", encoding="utf-8") as f:
+            f.write('export IAX_SECRET="env-strong-secret" # inline comment\n')
+        old_val = os.environ.pop("IAX_SECRET", None)
+        try:
+            gen_mod.generate(cfg_path, out_dir, env_path=env_path)
+            with open(os.path.join(out_dir, "iax_nwr_hub.conf"), encoding="utf-8") as f:
+                self.assertIn("secret=env-strong-secret", f.read())
+        finally:
+            os.environ.pop("IAX_SECRET", None)
+            if old_val is not None:
+                os.environ["IAX_SECRET"] = old_val
+
+        # Issue #13: fallback YAML parser preserves unquoted 162.400 key and rejects unsupported constructs
+        parsed = cfg_mod._fallback_safe_load('extensions:\n  162.400: "4901"\n')
+        self.assertEqual(parsed["extensions"]["162.400"], "4901")
+        with self.assertRaises(ValueError):
+            cfg_mod._fallback_safe_load("a:\n  b:\n    c: 1\n")
+        with self.assertRaises(ValueError):
+            cfg_mod._fallback_safe_load("a: {x: 1}\n")
 
     def test_colocated_generation(self):
         cfg_path = os.path.join(self.tmp, "nwr.yaml")
@@ -220,13 +258,14 @@ class TestAudioDSPAndUDP(unittest.TestCase):
         rms_1k = math.sqrt(sum(x * x for x in out_s16[20:]) / (len(out_s16) - 20))
         self.assertGreater(rms_1k, 9000)  # ~0.5 * 32767 / sqrt(2) ~= 11585
 
-        # 7.5 kHz tone (stopband, near Nyquist of 16 kHz) -> strongly attenuated
-        tone_7k5 = array.array("f", [0.5 * math.sin(2 * math.pi * 7500 * i / 16000) for i in range(n)])
-        conv_sb = moh_mod.AudioConverter(in_rate=16000, in_format="f32le")
-        sb_s16 = array.array("h")
-        sb_s16.frombytes(conv_sb.process(tone_7k5.tobytes()))
-        rms_7k5 = math.sqrt(sum(x * x for x in sb_s16[20:]) / (len(sb_s16) - 20))
-        self.assertLess(rms_7k5, rms_1k * 0.05)  # >26 dB rejection
+        # 5.5 kHz & 7.5 kHz stopband tones -> strongly attenuated by 31-tap Blackman FIR (Issue #14)
+        for sb_freq in (5500, 7500):
+            tone_sb = array.array("f", [0.5 * math.sin(2 * math.pi * sb_freq * i / 16000) for i in range(n)])
+            conv_sb = moh_mod.AudioConverter(in_rate=16000, in_format="f32le")
+            sb_s16 = array.array("h")
+            sb_s16.frombytes(conv_sb.process(tone_sb.tobytes()))
+            rms_sb = math.sqrt(sum(x * x for x in sb_s16[40:]) / (len(sb_s16) - 40))
+            self.assertLess(rms_sb, rms_1k * 0.01)  # >40 dB rejection
 
         # Chunk-boundary continuity: arbitrary odd byte/sample splits match contiguous run
         raw = tone_1k.tobytes()
@@ -240,12 +279,47 @@ class TestAudioDSPAndUDP(unittest.TestCase):
             idx += step
         self.assertEqual(b"".join(pieces), out_bytes)
 
-    def test_clamping(self):
+    def test_clamping_and_nonfinite_floats(self):
+        # Issue #14: clamping plus NaN / +Inf / -Inf must never crash AudioConverter
         conv = moh_mod.AudioConverter(in_rate=8000, in_format="f32le")
-        raw = array.array("f", [-5.0, -1.0, 0.0, 1.0, 5.0]).tobytes()
+        raw = array.array("f", [-5.0, -1.0, 0.0, 1.0, 5.0, float("nan"), float("inf"), float("-inf")]).tobytes()
         out = array.array("h")
         out.frombytes(conv.process(raw))
-        self.assertEqual(list(out), [-32767, -32767, 0, 32767, 32767])
+        self.assertEqual(list(out), [-32767, -32767, 0, 32767, 32767, 0, 0, 0])
+
+        conv16 = moh_mod.AudioConverter(in_rate=16000, in_format="f32le")
+        raw16 = array.array("f", [float("nan"), 0.25] * 40).tobytes()
+        out16 = array.array("h")
+        out16.frombytes(conv16.process(raw16))
+        self.assertEqual(len(out16), 40)
+
+    def test_udp_port_conflict_fails_loudly(self):
+        # Issue #8: removing SO_REUSEADDR makes duplicate UDP bindings fail with EADDRINUSE
+        holder = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        holder.bind(("127.0.0.1", 0))
+        port = holder.getsockname()[1]
+        try:
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    os.path.join(ROOT, "feeder", "nwr-moh.py"),
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    str(port),
+                    "--rate",
+                    "16000",
+                    "--format",
+                    "f32le",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("already in use", res.stderr)
+        finally:
+            holder.close()
 
     def test_live_udp_pipeline_and_silence_fallback(self):
         # Pick an ephemeral free UDP port
@@ -334,16 +408,28 @@ class TestSameParserAndMailer(unittest.TestCase):
         # NBSP + literal quotes, smart quotes, YAML 1.1 octal integer (0o36043 == 15395), and typo
         err = io.StringIO()
         cleaned = samed_mod.sanitize_counties(
-            ['\u00a0"036043"', "\u201c025003\u201d", 15395, "03604"],
+            ['\u00a0"036043"', "\u201c025003\u201d", 15395, "03604", "*"],
             err_stream=err,
         )
-        self.assertEqual(cleaned, ["036043", "025003", "15395", "03604"])
+        # Issue #13: octal 15395 is recovered to "036043" with a loud warning
+        self.assertEqual(cleaned, ["036043", "025003", "036043", "03604", "*"])
         warn_text = err.getvalue()
         self.assertIn("sanitized to '036043'", warn_text)
         self.assertIn("sanitized to '025003'", warn_text)
         self.assertIn("octal 15395", warn_text)
         self.assertIn('"036043"', warn_text)
         self.assertIn("invalid counties FIPS entry '03604'", warn_text)
+
+        # Issue #13: empty counties fails closed; explicit ["*"] matches all areas
+        self.assertFalse(samed_mod.fips_matches("036043", []))
+        self.assertTrue(samed_mod.fips_matches("036043", ["*"]))
+        with self.assertRaises(ValueError):
+            samed_mod.SameProcessor(
+                db_path=os.path.join(self.tmp, "empty-counties.db"),
+                counties=[],
+                config_path=self.cfg_path,
+                test_mode=True,
+            )
 
         # Events sanitization: strips stray NBSP/quotes and warns on invalid 3-letter code
         ev_err = io.StringIO()
@@ -364,6 +450,7 @@ class TestSameParserAndMailer(unittest.TestCase):
                 events=["\u201cRWT\u201d"],
                 config_path=self.cfg_path,
                 test_mode=True,
+                min_votes=1,
             )
         try:
             self.assertIn("sanitized to '036043'", stderr_buf.getvalue())
@@ -373,6 +460,239 @@ class TestSameParserAndMailer(unittest.TestCase):
             self.assertEqual(proc.process_line(line, now=now), "notified")
         finally:
             proc.close()
+
+    def test_same_voting_sanitization_and_strict_eom(self):
+        # Issue #15: 2-of-3 voting rejects corrupted 1st copy, dispatches on 2nd valid copy
+        db_path = os.path.join(self.tmp, "vote.db")
+        proc = samed_mod.SameProcessor(
+            db_path=db_path,
+            counties=["036043"],
+            config_path=self.cfg_path,
+            test_mode=True,
+            min_votes=2,
+        )
+        try:
+            t0 = datetime(2026, 12, 8, 18, 1, tzinfo=timezone.utc)
+            corrupt = "[162.425] EAS: ZCZC-WXR-TOR-036049+0030-3421800-KALY/NWS-"
+            good = "[162.425] EAS: ZCZC-WXR-TOR-036043+0030-3421800-KALY/NWS-"
+            self.assertEqual(proc.process_line(corrupt, now=t0), "pending_vote")
+            self.assertEqual(proc.process_line(good, now=t0 + timedelta(seconds=1)), "pending_vote")
+            self.assertEqual(proc.process_line(good, now=t0 + timedelta(seconds=2)), "notified")
+            self.assertEqual(proc.process_line(good, now=t0 + timedelta(seconds=3)), "duplicate")
+
+            # Strict EOM: header containing NNNN in station field must NOT be treated as EOM
+            nnnn_hdr = "[162.425] EAS: ZCZC-WXR-RWT-036043+0015-3421805-NNNN/NWS-"
+            self.assertEqual(proc.process_line(nnnn_hdr, now=t0), "pending_vote")
+            self.assertEqual(proc.process_line("[162.425] EAS: NNNN", now=t0), "eom")
+
+            # OTA control-character stripping at parse time
+            ctrl_alert = samed_mod.parse_header(
+                "[162.425] EAS: ZCZC-WXR-RWT-036043+0015-3421805-KA\x07\x1aLY/NWS-",
+                now=t0,
+            )
+            self.assertEqual(ctrl_alert["station"], "KALY/NWS")
+            self.assertNotIn("\x1a", ctrl_alert["raw"])
+        finally:
+            proc.close()
+
+    def test_durable_delivery_retries_and_restart_recovery(self):
+        # Issues #2 & #3: failed notifier is retried and unsent rows survive restart
+        db_path = os.path.join(self.tmp, "durable.db")
+        flag_path = os.path.join(self.tmp, "allow-send")
+        fake_mailer = os.path.join(self.tmp, "fake_mailer.py")
+        with open(fake_mailer, "w", encoding="utf-8") as f:
+            f.write(
+                "import os, sys\n"
+                f"if not os.path.exists({flag_path!r}):\n"
+                "    sys.stderr.write('simulated SMTP outage\\n')\n"
+                "    sys.exit(1)\n"
+                "sys.exit(0)\n"
+            )
+
+        t0 = datetime(2026, 12, 8, 18, 1, tzinfo=timezone.utc)
+        proc = samed_mod.SameProcessor(
+            db_path=db_path,
+            counties=["036043"],
+            config_path=self.cfg_path,
+            test_mode=False,
+            sync_mail=True,
+            mailer_path=fake_mailer,
+            min_votes=1,
+        )
+        try:
+            # Verify independent channel queues & dynamic BBS timeout > 30s (Issue #3)
+            self.assertEqual(set(proc._queues.keys()), {"email", "bbs", "aam"})
+            self.assertGreater(proc.channel_timeouts["bbs"], 30.0)
+
+            stderr_buf = io.StringIO()
+            with redirect_stderr(stderr_buf):
+                self.assertEqual(
+                    proc.process_line(
+                        "[162.425] EAS: ZCZC-WXR-TOR-036043+0030-3421800-KALY/NWS-", now=t0
+                    ),
+                    "notified",
+                )
+            self.assertIn("simulated SMTP outage", stderr_buf.getvalue())
+            row = proc.db.execute(
+                "SELECT status, attempts FROM alert_deliveries WHERE channel='email'"
+            ).fetchone()
+            self.assertEqual(row, ("retry", 1))
+        finally:
+            proc.close()
+
+        # Simulate daemon restart + SMTP recovery -> process_retries delivers cleanly
+        with open(flag_path, "w", encoding="utf-8") as f:
+            f.write("ok\n")
+        proc2 = samed_mod.SameProcessor(
+            db_path=db_path,
+            counties=["036043"],
+            config_path=self.cfg_path,
+            test_mode=False,
+            sync_mail=True,
+            mailer_path=fake_mailer,
+            min_votes=1,
+        )
+        try:
+            dispatched = proc2.process_retries(now=t0 + timedelta(seconds=60))
+            self.assertEqual(dispatched, 1)
+            row = proc2.db.execute(
+                "SELECT status, attempts, last_error FROM alert_deliveries WHERE channel='email'"
+            ).fetchone()
+            self.assertEqual(row, ("sent", 2, ""))
+        finally:
+            proc2.close()
+
+    def test_stale_expiry_suppression_and_single_aam_rebuild(self):
+        # Issue #12: alerts expired beyond grace window do not flood EXPIRED notices,
+        # and check_expiries triggers only ONE AAM rebuild per pass.
+        db_path = os.path.join(self.tmp, "stale.db")
+        aam_count_file = os.path.join(self.tmp, "aam_runs.txt")
+        fake_aam = os.path.join(self.tmp, "fake_aam.py")
+        with open(fake_aam, "w", encoding="utf-8") as f:
+            f.write(
+                f"with open({aam_count_file!r}, 'a', encoding='utf-8') as f: f.write('1\\n')\n"
+            )
+        cfg = gen_mod.load_yaml(self.cfg_path)
+        cfg["aam"] = {"enabled": True}
+        cfg["email"] = {"enabled": True}
+        proc = samed_mod.SameProcessor(
+            db_path=db_path,
+            counties=["036043"],
+            config_path=self.cfg_path,
+            cfg=cfg,
+            test_mode=True,
+            sync_mail=True,
+            aam_path=fake_aam,
+            min_votes=1,
+            expiry_grace_minutes=30,
+        )
+        try:
+            t0 = datetime(2026, 12, 8, 18, 1, tzinfo=timezone.utc)
+            proc.process_line("[162.425] EAS: ZCZC-WXR-TOR-036043+0015-3421800-KALY/NWS-", now=t0)
+            proc.process_line("[162.425] EAS: ZCZC-WXR-SVR-036043+0030-3421800-KALY/NWS-", now=t0)
+            # Clear count from start events
+            if os.path.exists(aam_count_file):
+                os.remove(aam_count_file)
+            # 3 hours later: both expired >30 min ago -> 0 expiry notices sent, 1 AAM rebuild
+            sent = proc.check_expiries(now=t0 + timedelta(hours=3))
+            self.assertEqual(sent, 0)
+            with open(aam_count_file, encoding="utf-8") as f:
+                self.assertEqual(len(f.read().splitlines()), 1)
+        finally:
+            proc.close()
+
+    def test_reader_loop_exception_recovery_and_restart(self):
+        # Issue #1: exception on line 1 must not prevent processing line 2
+        processed = []
+
+        class FlakyProcessor:
+            def process_line(self, line, default_freq=""):
+                processed.append(line)
+                if len(processed) == 1:
+                    raise sqlite3.OperationalError("database is locked")
+
+        class FakeProc:
+            def __init__(self, lines):
+                self.stdout = io.StringIO("\n".join(lines) + "\n")
+
+        stop_ev = threading.Event()
+        dec = bridge_mod.ChannelDecoder(
+            freq="162.425",
+            host="127.0.0.1",
+            port=0,
+            in_rate=16000,
+            in_format="f32le",
+            processor=FlakyProcessor(),
+            log_path=os.path.join(self.tmp, "same.log"),
+            log_lock=threading.Lock(),
+            stop_event=stop_ev,
+        )
+        stderr_buf = io.StringIO()
+        with redirect_stderr(stderr_buf):
+            dec._reader_loop(
+                FakeProc(
+                    [
+                        "EAS: ZCZC-WXR-RWT-036043+0015-3421800-KALY/NWS-",
+                        "EAS: ZCZC-WXR-SVR-036043+0030-3421805-KALY/NWS-",
+                    ]
+                )
+            )
+        self.assertEqual(len(processed), 2)
+        self.assertIn("database is locked", stderr_buf.getvalue())
+
+        # Issue #1 acceptance: if reader thread dies, ChannelDecoder.run() restarts the pipeline
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        probe.bind(("127.0.0.1", 0))
+        free_port = probe.getsockname()[1]
+        probe.close()
+
+        stop_ev2 = threading.Event()
+        spawn_count = [0]
+
+        class DummyProc:
+            def __init__(self):
+                self.stdin = io.BytesIO()
+                self.stdout = io.StringIO("")
+            def poll(self):
+                return None
+            def terminate(self):
+                pass
+            def wait(self, timeout=None):
+                return 0
+            def kill(self):
+                pass
+
+        dec2 = bridge_mod.ChannelDecoder(
+            freq="162.425",
+            host="127.0.0.1",
+            port=free_port,
+            in_rate=16000,
+            in_format="f32le",
+            processor=FlakyProcessor(),
+            log_path=os.path.join(self.tmp, "same2.log"),
+            log_lock=threading.Lock(),
+            stop_event=stop_ev2,
+        )
+
+        def fake_spawn():
+            spawn_count[0] += 1
+            dec2._sox = DummyProc()
+            dec2._mm = DummyProc()
+            if spawn_count[0] >= 2:
+                stop_ev2.set()
+
+        dec2._spawn_pipeline = fake_spawn
+        # Reader returns immediately (empty stdout) -> run() must detect dead reader and respawn
+        orig_wait = stop_ev2.wait
+        def fast_wait(timeout=None):
+            return orig_wait(min(timeout or 0.05, 0.05))
+        stop_ev2.wait = fast_wait
+
+        t = threading.Thread(target=dec2.run, daemon=True)
+        t.start()
+        t.join(timeout=5)
+        self.assertFalse(t.is_alive())
+        self.assertGreaterEqual(spawn_count[0], 2)
 
     def test_year_boundary_and_rollover_dedup(self):
         # Alert issued Dec 31 23:55 UTC, received Jan 1 00:02 UTC -> must resolve to previous year
@@ -389,6 +709,7 @@ class TestSameParserAndMailer(unittest.TestCase):
             counties=["036043"],
             config_path=self.cfg_path,
             test_mode=True,
+            min_votes=1,
         )
         try:
             t2026 = datetime(2026, 12, 8, 18, 1, tzinfo=timezone.utc)
@@ -398,7 +719,7 @@ class TestSameParserAndMailer(unittest.TestCase):
             self.assertEqual(proc.process_line(line, now=t2026), "duplicate")
             self.assertEqual(proc.process_line(line, now=t2027), "notified")
 
-            # Expiry check: 45 minutes later should fire expiry once, then 0 on repeat
+            # Expiry check: 45 minutes later (15 min past expiry, within 30 min grace) fires once
             self.assertEqual(proc.check_expiries(now=t2026 + timedelta(minutes=45)), 1)
             self.assertEqual(proc.check_expiries(now=t2026 + timedelta(minutes=46)), 0)
         finally:
@@ -422,14 +743,31 @@ class TestSameParserAndMailer(unittest.TestCase):
             check=True,
         )
         out = res.stdout
-        # RWT (036043) -> 1 notified + 2 dup; SVR (236043 sub-county) -> notified; FFW (036077) -> logged only
-        self.assertEqual(out.count("dup (2nd/3rd copy):"), 2)
+        # With default min_votes=2: each 3-copy burst -> pending_vote, notified/logged, 1 dup = 3 dups
+        self.assertEqual(out.count("dup (2nd/3rd copy):"), 3)
         self.assertIn("Subject: [NWR] Required Weekly Test — Herkimer County, NY (036043)", out)
         self.assertIn("Subject: [NWR] Severe Thunderstorm Warning — N Herkimer County, NY (236043)", out)
         self.assertIn("Listen live on MeshPhone: dial 555-4902 (4902 locally)", out)
         self.assertNotIn("see nwr.yaml", out)
         self.assertIn("-> outside filter, logged only", out)
         self.assertNotIn("Flash Flood Warning", out)
+
+    def test_mailer_tls_verification_default(self):
+        # Issue #4: default TLS context must verify hostnames and certificates
+        old = os.environ.pop("SMTP_TLS_VERIFY", None)
+        try:
+            ctx = mailer_mod.build_ssl_context()
+            self.assertTrue(ctx.check_hostname)
+            self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+
+            os.environ["SMTP_TLS_VERIFY"] = "0"
+            ctx_off = mailer_mod.build_ssl_context()
+            self.assertFalse(ctx_off.check_hostname)
+            self.assertEqual(ctx_off.verify_mode, ssl.CERT_NONE)
+        finally:
+            os.environ.pop("SMTP_TLS_VERIFY", None)
+            if old is not None:
+                os.environ["SMTP_TLS_VERIFY"] = old
 
     def test_mailer_local_mock_smtp(self):
         received = []
@@ -583,7 +921,7 @@ class TestPacketBBS(unittest.TestCase):
         self.assertNotIn("nwr.yaml", body_no_ext)
         self.assertNotIn("MeshPhone", body_no_ext)
 
-        # Multi-county prose format, nationwide offline FIPS lookup, and 'an' article
+        # Multi-county prose format, explicit IANA timezone, nationwide offline FIPS lookup, & duration
         multi_subj, multi_body = fmt_mod.build_alert_message(
             kind="start",
             org="WXR",
@@ -594,6 +932,7 @@ class TestPacketBBS(unittest.TestCase):
             freq="162.425",
             extension="315-3572 (3572 locally)",
             purge="0015",
+            tz_name="America/Chicago",
             ascii_mode=True,
             max_subject=60,
             wrap_width=78,
@@ -601,14 +940,21 @@ class TestPacketBBS(unittest.TestCase):
         self.assertEqual(multi_subj, "[NWR] Extreme Wind Warning - 5 areas (162.425 MHz)")
         flat_multi = " ".join(multi_body.split())
         self.assertIn("The National Weather Service has issued an Extreme Wind Warning at", flat_multi)
-        self.assertIn("local time on", flat_multi)
+        self.assertIn("11:03 CST on", flat_multi)
         self.assertIn(
             "036025 Delaware County, NY\n036065 Oneida County, NY\n"
             "036017 Chenango County, NY\n022001 Acadia Parish, LA\n"
             "006037 Los Angeles County, CA",
             multi_body,
         )
-        self.assertIn("This weather alert is in effect for the next 00:15 hours", multi_body)
+        self.assertIn("This weather alert is in effect for the next 15 minutes", multi_body)
+        self.assertIn("(expires at 11:18 CST).", multi_body)
+        # Issue #16: natural duration formatting & expanded SAME codes
+        self.assertEqual(fmt_mod.format_purge_duration("0130"), "1 hour 30 minutes")
+        self.assertEqual(fmt_mod.format_purge_duration("0200"), "2 hours")
+        self.assertIn("TOE", fmt_mod.EVENT_NAMES)
+        self.assertIn("SSW", fmt_mod.EVENT_NAMES)
+        self.assertIn("SSA", fmt_mod.EVENT_NAMES)
 
         # Verify nwr.yaml county_names overrides still take precedence over bundled table
         ov_cfg = os.path.join(self.tmp, "override.yaml")
@@ -750,7 +1096,7 @@ class TestPacketBBS(unittest.TestCase):
         self.assertIn("Tornado Warning", items["subject"])
         self.assertIn("The National Weather Service has issued a Tornado Warning", items["body"])
         self.assertIn("036043 Herkimer County, NY", items["body"])
-        self.assertIn("This weather alert is in effect for the next 00:30 hours", items["body"])
+        self.assertIn("This weather alert is in effect for the next 30 minutes", items["body"])
         self.assertIn("Listen live on MeshPhone: dial 555-4902 (4902 locally)", items["body"])
         self.assertIn("NOTICE: Store-and-forward delivery may be delayed", items["body"])
         self.assertIn("NWR-Hub (github.com/gm1ymi/NWR-Hub)", items["body"])
@@ -844,6 +1190,7 @@ class TestAREDNAAM(unittest.TestCase):
             cfg=cfg,
             test_mode=False,
             sync_mail=True,
+            min_votes=1,
         )
         try:
             # Post two overlapping active alerts (+0030 and +0100)
@@ -862,14 +1209,17 @@ class TestAREDNAAM(unittest.TestCase):
             self.assertIn("[NWR] FLASH FLOOD WARNING - N Herkimer County, NY", content)
             self.assertIn("Dial MeshPhone 555-4902", content)
 
-            # Serve via built-in HTTP server and verify GET + security rejections
+            # Serve via built-in HTTP server and verify GET + security headers/timeout (Issue #9)
             srv = aam_httpd_mod.create_server("127.0.0.1", 0, self.aam_dir)
+            self.assertEqual(srv.RequestHandlerClass.timeout, 10.0)
             port = srv.server_address[1]
             t = threading.Thread(target=srv.serve_forever, daemon=True)
             t.start()
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/aam/wx.txt", timeout=5) as resp:
                     self.assertEqual(resp.status, 200)
+                    self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
+                    self.assertIn("charset=us-ascii", resp.headers.get("Content-Type", ""))
                     body = resp.read().decode("ascii")
                     self.assertIn("TORNADO WARNING", body)
                     self.assertIn("FLASH FLOOD WARNING", body)
@@ -884,6 +1234,28 @@ class TestAREDNAAM(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
                 t.join(timeout=3)
+
+            # Issue #10: DB read error must NOT wipe live wx.txt banner
+            bad_db = os.path.join(self.tmp, "corrupt.db")
+            with open(bad_db, "wb") as f:
+                f.write(b"not a valid sqlite database")
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    os.path.join(ROOT, "alertd", "nwr-aam.py"),
+                    "--config",
+                    self.cfg_path,
+                    "--db",
+                    bad_db,
+                    "--out-dir",
+                    self.aam_dir,
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            with open(wx_path, encoding="ascii") as f:
+                self.assertIn("TORNADO WARNING", f.read())
 
             # After 40 minutes: TOR (+0030) expires, FFW (+0100) stays active
             proc.check_expiries(now=t0 + timedelta(minutes=40))
@@ -914,6 +1286,7 @@ class TestAREDNAAM(unittest.TestCase):
             cfg=cfg,
             test_mode=False,
             sync_mail=True,
+            min_votes=1,
         )
         try:
             proc.process_line(
@@ -967,15 +1340,33 @@ class TestShellScripts(unittest.TestCase):
             self.assertIn("PrivateTmp=yes", text)
             self.assertIn("CapabilityBoundingSet=", text)
 
-        # SDR capture units must keep /dev/bus/usb access; samed, aam, & asterisk do not
+        # SDR capture units must keep /dev/bus/usb access & conflict with each other (#16)
         self.assertNotIn("PrivateDevices=yes", airband)
         self.assertNotIn("PrivateDevices=yes", onech)
+        self.assertIn("Conflicts=nwr-one-channel@.service", airband)
+        self.assertIn("Conflicts=nwr-airband.service", onech)
         self.assertIn("PrivateDevices=yes", samed)
+        self.assertIn("After=network.target time-sync.target", samed)
         self.assertIn("ReadWritePaths=/var/lib/nwr", samed)
         self.assertIn("PrivateDevices=yes", aam_svc)
         self.assertIn("DynamicUser=yes", aam_svc)
+        self.assertIn("TasksMax=", aam_svc)
+        self.assertIn("LimitNOFILE=", aam_svc)
         self.assertIn("PrivateDevices=yes", ast_build)
         self.assertIn("ReadWritePaths=/var/lib/asterisk /var/log/asterisk /var/spool/asterisk", ast_build)
+
+        # Issues #6 & #7: least-privilege install & pinned/verified build scripts
+        install_sh = slurp("install.sh")
+        airband_build = slurp("capture", "build-rtl-airband.sh")
+        self.assertIn("chown -R root:root /opt/nwr", install_sh)
+        self.assertIn('MODE="0660"', install_sh)
+        self.assertNotIn('MODE="0666"', install_sh)
+        self.assertNotIn("dialout", install_sh)
+        self.assertIn("sha256sum -c -", ast_build)
+        self.assertIn("mktemp -d", ast_build)
+        self.assertNotIn("install_prereq install || true", ast_build)
+        self.assertIn("mktemp -d", airband_build)
+        self.assertIn("RTLSDR_AIRBAND_COMMIT", airband_build)
 
 
 if __name__ == "__main__":

@@ -5,11 +5,15 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-# Runs as an ephemeral unprivileged user — cannot read /opt/nwr/.env or write disk
+# Runs as an ephemeral unprivileged user — cannot read /opt/nwr/.env (0600 nwr:nwr) or write disk.
+# SupplementaryGroups=nwr grants read-only access to /opt/nwr/nwr.yaml (0640 root:nwr).
 DynamicUser=yes
+SupplementaryGroups=nwr
 ExecStart=/usr/bin/python3 /opt/nwr/alertd/nwr-aam-httpd.py --config /opt/nwr/nwr.yaml
 Restart=always
 RestartSec=5
+TasksMax=32
+LimitNOFILE=256
 
 # Systemd sandboxing (strict read-only static .txt server)
 NoNewPrivileges=yes

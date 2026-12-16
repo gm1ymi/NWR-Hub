@@ -2,6 +2,7 @@
 Description=NWR-Hub MVP single-channel capture (%i MHz)
 After=network.target
 Wants=nwr-samed.service
+Conflicts=nwr-airband.service
 
 [Service]
 Type=simple

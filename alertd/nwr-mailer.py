@@ -7,6 +7,7 @@ SMTP credentials come from environment variables or a .env file
 never from nwr.yaml:
 
   SMTP_HOST, SMTP_PORT (default 587), SMTP_SSL (0/1), SMTP_STARTTLS (1/0),
+  SMTP_TLS_VERIFY (1/0, default 1 — set 0 only for self-signed local relays),
   SMTP_USER, SMTP_PASS, SMTP_FROM, ALERT_TO (comma-separated recipients)
 
 With --test, prints the rendered message instead of connecting to SMTP.
@@ -14,6 +15,7 @@ With --test, prints the rendered message instead of connecting to SMTP.
 import argparse
 import os
 import smtplib
+import ssl
 import sys
 from email.message import EmailMessage
 
@@ -26,10 +28,7 @@ if ROOT not in sys.path:
 
 from nwr_config import load_yaml
 from nwr_format import (
-    EVENT_NAMES,
-    SUBDIVISION_NAMES,
     build_alert_message,
-    format_areas,
     load_county_names,
     load_env,
     resolve_extension,
@@ -37,9 +36,21 @@ from nwr_format import (
 )
 
 
+def build_ssl_context():
+    """Return a verifying TLS context unless SMTP_TLS_VERIFY=0 is explicitly set."""
+    verify_raw = os.environ.get("SMTP_TLS_VERIFY", "1").strip().lower()
+    verify = verify_raw not in ("0", "false", "no", "off")
+    ctx = ssl.create_default_context()
+    if not verify:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
 def build_message(args, county_names, cfg=None):
     extension = args.extension or resolve_extension(args.freq, cfg)
     host_callsign, info_email = resolve_host_attribution(cfg)
+    tz_name = str((cfg or {}).get("timezone", "") or "").strip()
     return build_alert_message(
         kind=args.kind,
         org=args.org,
@@ -55,6 +66,7 @@ def build_message(args, county_names, cfg=None):
         host_callsign=host_callsign,
         info_email=info_email,
         county_names=county_names,
+        tz_name=tz_name,
         ascii_mode=False,
     )
 
@@ -75,14 +87,16 @@ def send_smtp(subject, body):
     msg.set_content(body)
 
     if use_ssl:
-        with smtplib.SMTP_SSL(host, port, timeout=timeout) as s:
+        ctx = build_ssl_context()
+        with smtplib.SMTP_SSL(host, port, timeout=timeout, context=ctx) as s:
             if user:
                 s.login(user, password)
             s.send_message(msg)
     else:
         with smtplib.SMTP(host, port, timeout=timeout) as s:
             if use_starttls:
-                s.starttls()
+                ctx = build_ssl_context()
+                s.starttls(context=ctx)
             if user:
                 s.login(user, password)
             s.send_message(msg)
@@ -118,9 +132,8 @@ def main():
     try:
         send_smtp(subject, body)
     except Exception as e:
-        print(f"nwr-mailer: failed to send '{subject}': {e}", file=sys.stderr)
+        print(f"ERROR sending alert email: {e}", file=sys.stderr)
         return 1
-    print(f"mailed: {subject}", file=sys.stderr)
     return 0
 
 

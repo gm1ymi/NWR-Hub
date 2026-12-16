@@ -51,7 +51,7 @@ echo "Listen locally with: python3 $ROOT_DIR/feeder/nwr-moh.py $FREQ | aplay -f 
 
 # rtl_fm outputs 22050 Hz s16le mono -> sox converts to 16000 Hz f32le mono
 # -> udp-send.py fans out to MoH and SAME ports without blocking.
-exec rtl_fm -f "${FREQ}M" -M fm -s 22050 -g "$GAIN" -p "$PPM" - \
+rtl_fm -f "${FREQ}M" -M fm -s 22050 -g "$GAIN" -p "$PPM" - \
   | sox --buffer 1024 -t raw -r 22050 -e signed -b 16 -c 1 - \
         -t raw -r 16000 -e float -b 32 -c 1 - \
   | python3 "$SCRIPT_DIR/udp-send.py" "${UDP_HOST}:${MOH_PORT}" "${UDP_HOST}:${SAME_PORT}"

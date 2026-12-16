@@ -2,6 +2,7 @@
 Description=NWR-Hub 7-channel RTLSDR-Airband NFM capture
 After=network.target
 Wants=nwr-samed.service
+Conflicts=nwr-one-channel@.service
 
 [Service]
 Type=simple

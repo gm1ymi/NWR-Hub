@@ -32,9 +32,9 @@ sudo ./install.sh
 What `install.sh` does:
 - Installs `rtl-sdr`, `multimon-ng`, `sox`, `alsa-utils`, `espeak-ng`, `python3`, `python3-yaml`, `sqlite3` (and `asterisk` if your OS has an installable apt candidate).
 - Blacklists the Linux DVB-T kernel modules (`dvb_usb_rtl28xxu`, `rtl2832`, `rtl2830`) so they do not claim your RTL-SDR.
-- Installs udev permissions (`/etc/udev/rules.d/20-nwr-rtlsdr.rules`) for the `nwr` service user (`plugdev` group).
-- Creates the `nwr` user and copies the kit into `/opt/nwr`.
-- Installs systemd units (`nwr-airband.service`, `nwr-one-channel@.service`, `nwr-samed.service`) and `/etc/tmpfiles.d/nwr.conf`.
+- Installs udev permissions (`/etc/udev/rules.d/20-nwr-rtlsdr.rules`, mode `0660`, group `plugdev`) for the `nwr` service user.
+- Creates the `nwr` user and copies the kit into `/opt/nwr` (owned `root:root`, with `/var/lib/nwr` owned by `nwr:nwr` and `/opt/nwr/nwr.yaml` readable by group `nwr`).
+- Installs all four systemd units (`nwr-airband.service`, `nwr-one-channel@.service`, `nwr-samed.service`, `nwr-aam.service`), `/etc/tmpfiles.d/nwr.conf`, and `/etc/logrotate.d/nwr-hub`.
 - Runs the offline validation suite to verify everything locally.
 
 ---
@@ -98,8 +98,8 @@ Update these sections for your station (values below are examples — replace wi
    iax_trunk_name: "nwr-hub"         # Peer name used in PBX iax_custom.conf & Dial(IAX2/<name>/...)
    pbx_host: "pbx.local.mesh"        # Your MeshPhone PBX hostname or IP
    pbx_callsign: "N0CALL-PBX"        # Peer/username for your MeshPhone PBX
-   iax_secret: "REPLACE-WITH-STRONG-SECRET"
    ```
+   *(Put the shared IAX2 secret in `/opt/nwr/.env` as `IAX_SECRET`, not in `nwr.yaml` — and avoid `;`, which starts a comment in Asterisk `.conf` files.)*
 
 2. **Seven unused 4-digit extensions** (one per NWR channel) + **optional IVR**:
    ```yaml
@@ -129,13 +129,16 @@ Update these sections for your station (values below are examples — replace wi
      "162.550": "WXL31"
    ```
 
-4. **County FIPS codes & alert notification channels:**
+4. **County FIPS codes, timezone, & alert notification channels:**
    ```yaml
    # Look up your 6-digit SAME/FIPS county codes at https://www.weather.gov/nwr
    counties:
-     - "036043"                      # Example: leading 0 matches partial-county alerts too
+     - "036043"                      # Example: leading 0 matches partial-county alerts too (or ["*"] for all)
    events: []                        # Empty = all events
    notify_on_expiry: true
+   timezone: "America/New_York"      # IANA timezone for timestamps & AAM banners (blank = host tz)
+   same_min_votes: 2                 # Require 2 identical copies of the 3-burst SAME header (1 for fringe RX)
+   expiry_grace_minutes: 30          # Suppress stale EXPIRED notices after downtime
 
    # Station attribution shown in the disclaimer footer of email and packet alerts
    host_callsign: "N0CALL"           # Your callsign
@@ -169,7 +172,7 @@ Update these sections for your station (values below are examples — replace wi
 
 ## 6. Configure Secrets in `/opt/nwr/.env`
 
-Never put SMTP or BBS passwords in `nwr.yaml`. Copy `.env.example` to `/opt/nwr/.env` and lock down permissions:
+Never put passwords or IAX2 secrets in `nwr.yaml`. Copy `.env.example` to `/opt/nwr/.env` and lock down permissions:
 
 ```bash
 sudo cp /opt/nwr/.env.example /opt/nwr/.env
@@ -179,17 +182,18 @@ sudo chmod 600 /opt/nwr/.env
 ```
 
 Fill in:
-- **Email:** `SMTP_HOST`, `SMTP_PORT` (`587` STARTTLS, `465` with `SMTP_SSL=1`, or `25` with `SMTP_STARTTLS=0` for a local relay), `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `ALERT_TO`.
+- **IAX2 Trunk:** `IAX_SECRET` (generate with `openssl rand -hex 24`; never use `;`, which starts a comment in Asterisk configs).
+- **Email:** `SMTP_HOST`, `SMTP_PORT` (`587` STARTTLS, `465` with `SMTP_SSL=1`, or `25` with `SMTP_STARTTLS=0` for a local relay), `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `ALERT_TO`. TLS certificates are verified by default (`SMTP_TLS_VERIFY=1`; set `0` only for a local self-signed relay).
 - **Packet BBS:** `BBS_PASS` (and optionally `BBS_USER` if overriding `bbs.callsign`).
 
 ---
 
 ## 7. Generate Configs and the Spoken IVR Prompt
 
-Run both generators as the `nwr` user:
+Generate the RTLSDR-Airband and Asterisk configs as root (so `iax_nwr_*.conf` are written `0640` with your `IAX_SECRET` from `.env`):
 
 ```bash
-sudo -u nwr python3 /opt/nwr/generate-config.py
+sudo python3 /opt/nwr/generate-config.py
 ```
 Confirm there are no remaining placeholder warnings (`XXX` / `XXXX` / `CHANGE-ME`).
 
@@ -203,7 +207,7 @@ This writes `/var/lib/nwr/sounds/nwr-ivr.wav` and prints the spoken text so you 
 
 ## 8. Install Asterisk Configs on the **NWR-Hub Pi**
 
-Copy the generated files into `/etc/asterisk/`:
+Copy the generated files into `/etc/asterisk/` (note `chmod 640` on `iax_nwr.conf` since it contains the IAX2 secret):
 ```bash
 sudo cp /opt/nwr/generated/musiconhold_nwr.conf /etc/asterisk/musiconhold_nwr.conf
 sudo cp /opt/nwr/generated/extensions_nwr_hub.conf /etc/asterisk/extensions_nwr.conf
@@ -211,6 +215,7 @@ sudo cp /opt/nwr/generated/iax_nwr_hub.conf /etc/asterisk/iax_nwr.conf
 sudo chown asterisk:asterisk /etc/asterisk/musiconhold_nwr.conf \
                              /etc/asterisk/extensions_nwr.conf \
                              /etc/asterisk/iax_nwr.conf
+sudo chmod 640 /etc/asterisk/iax_nwr.conf
 ```
 
 Include them from Asterisk's main config files (if not already present):
@@ -280,9 +285,9 @@ journalctl -u nwr-airband -u nwr-samed -f
 
 ## 11. End-to-End Verification Tests
 
-1. **Test Local Audio on the Pi (optional):**
+1. **Test Local Audio on the Pi (optional — stop Asterisk first so UDP port 16401 is free):**
    ```bash
-   python3 /opt/nwr/feeder/nwr-moh.py --config /opt/nwr/nwr.yaml 162.425 \
+   python3 /opt/nwr/feeder/nwr-moh.py --host 127.0.0.1 --port 16401 --rate 16000 --format f32le 162.425 \
      | aplay -f S16_LE -r 8000 -c 1
    ```
 
@@ -338,11 +343,15 @@ journalctl -u nwr-airband -u nwr-samed -f
 ```bash
 cd ~/NWR-Hub
 git pull
-sudo cp -r capture feeder samed alertd tests generate-config.py nwr_config.py /opt/nwr/
-sudo chown -R nwr:nwr /opt/nwr
-sudo chmod +x /opt/nwr/generate-config.py /opt/nwr/capture/*.sh /opt/nwr/capture/udp-send.py \
-              /opt/nwr/feeder/*.py /opt/nwr/samed/*.py /opt/nwr/alertd/*.py
+sudo cp -r capture feeder samed alertd tests generate-config.py nwr_config.py build-asterisk.sh install.sh /opt/nwr/
+sudo chown -R root:root /opt/nwr
+sudo chown root:nwr /opt/nwr/nwr.yaml && sudo chmod 0640 /opt/nwr/nwr.yaml
+sudo chmod 0755 /opt/nwr/generate-config.py /opt/nwr/build-asterisk.sh /opt/nwr/install.sh \
+                /opt/nwr/capture/*.sh /opt/nwr/capture/udp-send.py \
+                /opt/nwr/feeder/*.py /opt/nwr/samed/*.py /opt/nwr/alertd/*.py
 sudo cp systemd/nwr-airband.service systemd/nwr-one-channel@.service systemd/nwr-samed.service systemd/nwr-aam.service /etc/systemd/system/
+sudo cp systemd/nwr-tmpfiles.conf /etc/tmpfiles.d/nwr.conf
+sudo cp systemd/nwr-logrotate.conf /etc/logrotate.d/nwr-hub
 sudo systemctl daemon-reload
 sudo systemctl restart nwr-airband.service nwr-samed.service
 sudo systemctl try-restart nwr-aam.service

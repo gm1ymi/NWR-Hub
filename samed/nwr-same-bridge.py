@@ -11,6 +11,7 @@ nwr-samed.py's SameProcessor.
 Supervised directly by systemd/nwr-samed.service (no hidden shell pipelines).
 """
 import argparse
+import errno
 import importlib.util
 import os
 import signal
@@ -18,21 +19,14 @@ import socket
 import subprocess
 import sys
 import threading
-import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-DEFAULT_CONFIG = os.path.join(ROOT, "nwr.yaml")
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+from nwr_config import FREQS
 
-FREQS = [
-    "162.400",
-    "162.425",
-    "162.450",
-    "162.475",
-    "162.500",
-    "162.525",
-    "162.550",
-]
+DEFAULT_CONFIG = os.path.join(ROOT, "nwr.yaml")
 
 
 def _load_samed_module():
@@ -42,6 +36,49 @@ def _load_samed_module():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+class RotatingLogWriter:
+    """Thread-safe append writer that stays open and handles logrotate renames."""
+
+    def __init__(self, path: str):
+        self.path = path
+        self._lock = threading.Lock()
+        self._fp = None
+        self._inode = None
+
+    def _ensure_open(self):
+        if self._fp is not None:
+            try:
+                st = os.stat(self.path)
+                if st.st_ino == self._inode:
+                    return
+            except FileNotFoundError:
+                pass
+            self._close_unlocked()
+        parent = os.path.dirname(os.path.abspath(self.path))
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        self._fp = open(self.path, "a", encoding="utf-8", buffering=1)
+        self._inode = os.fstat(self._fp.fileno()).st_ino
+
+    def _close_unlocked(self):
+        if self._fp is not None:
+            try:
+                self._fp.close()
+            except OSError:
+                pass
+            self._fp = None
+            self._inode = None
+
+    def write_line(self, line: str):
+        with self._lock:
+            self._ensure_open()
+            self._fp.write(line + "\n")
+
+    def close(self):
+        with self._lock:
+            self._close_unlocked()
 
 
 class ChannelDecoder:
@@ -58,6 +95,7 @@ class ChannelDecoder:
         log_path,
         log_lock,
         stop_event,
+        log_writer=None,
     ):
         self.freq = freq
         self.host = host
@@ -67,6 +105,7 @@ class ChannelDecoder:
         self.processor = processor
         self.log_path = log_path
         self.log_lock = log_lock
+        self.log_writer = log_writer
         self.stop_event = stop_event
         self._sox = None
         self._mm = None
@@ -132,6 +171,20 @@ class ChannelDecoder:
         self._sox = None
         self._mm = None
 
+    def _log_line(self, tagged: str):
+        if self.log_writer is not None:
+            try:
+                self.log_writer.write_line(tagged)
+            except OSError as e:
+                print(f"WARNING: cannot write {self.log_path}: {e}", file=sys.stderr, flush=True)
+            return
+        with self.log_lock:
+            try:
+                with open(self.log_path, "a", encoding="utf-8") as lf:
+                    lf.write(tagged + "\n")
+            except OSError as e:
+                print(f"WARNING: cannot write {self.log_path}: {e}", file=sys.stderr, flush=True)
+
     def _reader_loop(self, mm_proc):
         try:
             for raw_line in mm_proc.stdout:
@@ -141,21 +194,41 @@ class ChannelDecoder:
                 if not line:
                     continue
                 tagged = f"[{self.freq}] {line}"
-                with self.log_lock:
-                    try:
-                        with open(self.log_path, "a", encoding="utf-8") as lf:
-                            lf.write(tagged + "\n")
-                    except OSError as e:
-                        print(f"WARNING: cannot write {self.log_path}: {e}", file=sys.stderr, flush=True)
-                self.processor.process_line(tagged, default_freq=self.freq)
+                self._log_line(tagged)
+                try:
+                    self.processor.process_line(tagged, default_freq=self.freq)
+                except Exception as e:
+                    print(
+                        f"[{self.freq}] ERROR processing SAME line ({e}); continuing",
+                        file=sys.stderr,
+                        flush=True,
+                    )
         except Exception as e:
             if not self.stop_event.is_set():
-                print(f"[{self.freq}] reader error: {e}", file=sys.stderr, flush=True)
+                print(f"[{self.freq}] reader stream error: {e}", file=sys.stderr, flush=True)
 
     def run(self):
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind((self.host, self.port))
+        try:
+            sock.bind((self.host, self.port))
+        except OSError as e:
+            sock.close()
+            if e.errno == errno.EADDRINUSE:
+                print(
+                    f"[{self.freq}] ERROR: UDP {self.host}:{self.port} is already in use "
+                    "(is another SAME decoder running?)",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            else:
+                print(
+                    f"[{self.freq}] ERROR: cannot bind UDP {self.host}:{self.port}: {e}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            self.stop_event.set()
+            return
+
         sock.settimeout(0.5)
         print(f"SAME listener ready on {self.freq} MHz ({self.host}:{self.port})", flush=True)
 
@@ -178,8 +251,16 @@ class ChannelDecoder:
 
                 try:
                     while not self.stop_event.is_set():
-                        if self._sox.poll() is not None or self._mm.poll() is not None:
-                            print(f"[{self.freq}] decoder exited; restarting", file=sys.stderr, flush=True)
+                        if (
+                            self._sox.poll() is not None
+                            or self._mm.poll() is not None
+                            or not reader.is_alive()
+                        ):
+                            print(
+                                f"[{self.freq}] decoder or reader exited; restarting",
+                                file=sys.stderr,
+                                flush=True,
+                            )
                             break
                         try:
                             pkt, _ = sock.recvfrom(65536)
@@ -222,6 +303,7 @@ def main():
     os.makedirs(data_dir, exist_ok=True)
     db_path = os.path.join(data_dir, "alerts.db")
     log_path = os.path.join(data_dir, "same.log")
+    retention_days = int(cfg.get("db_retention_days", 90))
 
     cfg_same_freqs = [str(f).strip() for f in (cfg.get("same_frequencies") or []) if str(f).strip()]
     monitor_freqs = args.freqs or cfg_same_freqs or FREQS
@@ -229,18 +311,22 @@ def main():
         if fr not in FREQS:
             sys.exit(f"Unknown NWR frequency: {fr}")
 
-    processor = samed.SameProcessor(
-        db_path=db_path,
-        counties=cfg.get("counties", []),
-        events=cfg.get("events", []),
-        config_path=args.config,
-        cfg=cfg,
-        notify_on_expiry=bool(cfg.get("notify_on_expiry", True)),
-        test_mode=args.test,
-    )
+    try:
+        processor = samed.SameProcessor(
+            db_path=db_path,
+            counties=cfg.get("counties", []),
+            events=cfg.get("events", []),
+            config_path=args.config,
+            cfg=cfg,
+            notify_on_expiry=bool(cfg.get("notify_on_expiry", True)),
+            test_mode=args.test,
+        )
+    except ValueError as e:
+        sys.exit(f"ERROR: {e}")
 
     stop_event = threading.Event()
     log_lock = threading.Lock()
+    log_writer = RotatingLogWriter(log_path)
 
     def handle_sig(signum, frame):
         stop_event.set()
@@ -261,19 +347,26 @@ def main():
             log_path=log_path,
             log_lock=log_lock,
             stop_event=stop_event,
+            log_writer=log_writer,
         )
         t = threading.Thread(target=dec.run, name=f"same-{fr}", daemon=True)
         t.start()
         threads.append(t)
 
+    ticks = 0
     try:
         while not stop_event.is_set():
+            processor.process_retries()
             processor.check_expiries()
+            if ticks % 2880 == 0:
+                processor.prune_old_alerts(retention_days=retention_days)
+            ticks += 1
             stop_event.wait(30)
     finally:
         stop_event.set()
         for t in threads:
             t.join(timeout=3)
+        log_writer.close()
         processor.close()
     return 0
 

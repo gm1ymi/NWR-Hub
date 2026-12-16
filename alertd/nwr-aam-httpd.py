@@ -3,7 +3,8 @@
 
 Serves ONLY lowercase .txt files ([a-z0-9][a-z0-9_-]*.txt) from <aam.output_dir>
 (default: /var/lib/nwr/aam) at /aam/<file>.txt (and /<file>.txt).
-No directory listings, no path traversal, GET/HEAD only, zero external packages.
+No directory listings, no path traversal, GET/HEAD only, bounded concurrency,
+per-connection timeout, zero external packages.
 
 Point AREDN nodes' Local Message URL (`aredn.@alerts[0].localpath`) to:
   http://<nwr-hub-host>:8088/aam
@@ -14,6 +15,7 @@ import os
 import re
 import signal
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -25,13 +27,17 @@ if ROOT not in sys.path:
 from nwr_config import load_yaml
 
 SAFE_FILENAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*\.txt$")
+DEFAULT_TIMEOUT = 10
+DEFAULT_MAX_CONNS = 24
 
 
-def make_handler(aam_dir: str):
+def make_handler(aam_dir: str, timeout: float = DEFAULT_TIMEOUT):
     base_dir = os.path.realpath(aam_dir)
+    req_timeout = float(timeout)
 
     class AAMHandler(BaseHTTPRequestHandler):
         server_version = "NWR-Hub-AAM/1.0"
+        timeout = req_timeout
 
         def log_message(self, fmt, *args):
             sys.stderr.write(f"nwr-aam-httpd: {self.address_string()} - {fmt % args}\n")
@@ -63,7 +69,8 @@ def make_handler(aam_dir: str):
                 self.send_error(404, "Not Found")
                 return
             self.send_response(200)
-            self.send_header("Content-Type", "text/plain; charset=ascii")
+            self.send_header("Content-Type", "text/plain; charset=us-ascii")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
@@ -79,11 +86,42 @@ def make_handler(aam_dir: str):
     return AAMHandler
 
 
-def create_server(host: str, port: int, aam_dir: str) -> ThreadingHTTPServer:
-    class ReusableHTTPServer(ThreadingHTTPServer):
-        allow_reuse_address = True
+def create_server(
+    host: str,
+    port: int,
+    aam_dir: str,
+    timeout: float = DEFAULT_TIMEOUT,
+    max_connections: int = DEFAULT_MAX_CONNS,
+) -> ThreadingHTTPServer:
+    sem = threading.BoundedSemaphore(max(1, int(max_connections)))
 
-    return ReusableHTTPServer((host, port), make_handler(aam_dir))
+    class BoundedHTTPServer(ThreadingHTTPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+        def process_request(self, request, client_address):
+            if not sem.acquire(blocking=False):
+                try:
+                    request.sendall(
+                        b"HTTP/1.0 503 Service Unavailable\r\n"
+                        b"Content-Type: text/plain; charset=us-ascii\r\n"
+                        b"Content-Length: 19\r\n"
+                        b"Connection: close\r\n\r\n"
+                        b"Service Unavailable"
+                    )
+                except OSError:
+                    pass
+                self.shutdown_request(request)
+                return
+            super().process_request(request, client_address)
+
+        def process_request_thread(self, request, client_address):
+            try:
+                super().process_request_thread(request, client_address)
+            finally:
+                sem.release()
+
+    return BoundedHTTPServer((host, port), make_handler(aam_dir, timeout=timeout))
 
 
 def main():
@@ -92,6 +130,9 @@ def main():
     ap.add_argument("--dir", dest="aam_dir", default=None, help="Directory holding AAM .txt files")
     ap.add_argument("--host", default=None, help="Bind address override (default: 0.0.0.0)")
     ap.add_argument("--port", type=int, default=None, help="Bind port override (default: 8088)")
+    ap.add_argument(
+        "--timeout", type=float, default=DEFAULT_TIMEOUT, help="Per-connection socket timeout (s)"
+    )
     args = ap.parse_args()
 
     cfg = load_yaml(args.config) if args.config else {}
@@ -100,7 +141,7 @@ def main():
     host = args.host or str(aam_cfg.get("http_host", "0.0.0.0"))
     port = args.port if args.port is not None else int(aam_cfg.get("http_port", 8088))
 
-    srv = create_server(host, port, aam_dir)
+    srv = create_server(host, port, aam_dir, timeout=args.timeout)
 
     def handle_sig(signum, frame):
         raise SystemExit(0)

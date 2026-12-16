@@ -1,8 +1,9 @@
 """nwr_format.py — Shared SAME alert formatting, .env loading, and address helpers.
 
-Used by both alertd/nwr-mailer.py (SMTP email) and alertd/nwr-bbs.py
-(JNOS / BPQ packet BBS bulletin poster) so email and packet bulletins carry
-the exact same alert details from a single source of truth.
+Used by alertd/nwr-mailer.py (SMTP email), alertd/nwr-bbs.py (JNOS/BPQ packet
+BBS bulletin poster), and alertd/nwr-aam.py (AREDN AAM banners) so all channels
+share a single source of truth for event names, FIPS labels, timezones, and
+OTA text sanitization.
 """
 import json
 import os
@@ -10,13 +11,14 @@ import re
 import sys
 import textwrap
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
-from nwr_config import load_yaml
+from nwr_config import SAME_RE, load_yaml, resolve_issue_datetime, sanitize_ota_text
 
 ORIGINATOR_NAMES = {
     "WXR": ("The National Weather Service", "the National Weather Service"),
@@ -26,11 +28,7 @@ ORIGINATOR_NAMES = {
     "EAN": ("National Alert System", "the National Alert System"),
 }
 
-_RAW_SAME_RE = re.compile(
-    r"ZCZC-([A-Z]{3})-([A-Z]{3})-([0-9-]+)\+(\d{4})-(\d{3})(\d{4})-([^-]{1,8})-"
-)
-
-# Standard NWS / FCC SAME event codes
+# Standard NWS / FCC Part 11 SAME event codes
 EVENT_NAMES = {
     # Weather warnings
     "BZW": "Blizzard Warning",
@@ -43,8 +41,10 @@ EVENT_NAMES = {
     "FZW": "Freeze Warning",
     "HUW": "Hurricane Warning",
     "HWW": "High Wind Warning",
+    "LSW": "Lakeshore Flood Warning",
     "SMW": "Special Marine Warning",
     "SQW": "Snow Squall Warning",
+    "SSW": "Storm Surge Warning",
     "SVR": "Severe Thunderstorm Warning",
     "TOR": "Tornado Warning",
     "TRW": "Tropical Storm Warning",
@@ -54,8 +54,11 @@ EVENT_NAMES = {
     "CFA": "Coastal Flood Watch",
     "FFA": "Flash Flood Watch",
     "FLA": "Flood Watch",
+    "FZA": "Freeze Watch",
     "HUA": "Hurricane Watch",
     "HWA": "High Wind Watch",
+    "LSA": "Lakeshore Flood Watch",
+    "SSA": "Storm Surge Watch",
     "SVA": "Severe Thunderstorm Watch",
     "TOA": "Tornado Watch",
     "TRA": "Tropical Storm Watch",
@@ -70,8 +73,8 @@ EVENT_NAMES = {
     "WWY": "Winter Weather Advisory",
     # Civil / Emergency / Tests
     "ADR": "Administrative Message",
-    "AVW": "Avalanche Warning",
     "AVA": "Avalanche Watch",
+    "AVW": "Avalanche Warning",
     "BLU": "Blue Alert",
     "CAE": "Child Abduction Emergency (AMBER Alert)",
     "CDW": "Civil Danger Warning",
@@ -93,6 +96,7 @@ EVENT_NAMES = {
     "RMT": "Required Monthly Test",
     "RWT": "Required Weekly Test",
     "SPW": "Shelter in Place Warning",
+    "TOE": "911 Telephone Outage Emergency",
     "VOW": "Volcano Warning",
 }
 
@@ -109,30 +113,90 @@ SUBDIVISION_NAMES = {
     "9": "SE ",
 }
 
+_ASCII_CTRL_KEEP_NL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def _parse_env_value(raw_val: str) -> str:
+    """Parse one .env value: honor single/double quotes and strip unquoted # comments."""
+    val = raw_val.strip()
+    if not val:
+        return ""
+    if val[0] in ("'", '"'):
+        quote = val[0]
+        end = val.find(quote, 1)
+        if end != -1:
+            return val[1:end]
+        return val[1:]
+    # Strip inline comment preceded by whitespace
+    for i, ch in enumerate(val):
+        if ch == "#" and (i == 0 or val[i - 1].isspace()):
+            return val[:i].rstrip()
+    return val
+
 
 def load_env(explicit_path=None):
-    """Load key=value pairs from .env without overriding existing env vars."""
+    """Load key=value pairs from .env without overriding existing env vars.
+
+    Supports optional `export KEY=value` prefixes, quoted values, and inline
+    `# comments` on unquoted values.
+    """
     candidates = []
     if explicit_path:
         candidates.append(explicit_path)
-    candidates += [
-        os.path.join(ROOT, ".env"),
-        os.path.join(HERE, ".env"),
-        "/opt/nwr/.env",
-    ]
+    else:
+        candidates += [
+            os.path.join(ROOT, ".env"),
+            os.path.join(HERE, ".env"),
+            "/opt/nwr/.env",
+        ]
     for env_path in candidates:
         if env_path and os.path.exists(env_path):
             with open(env_path, encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if line and not line.startswith("#") and "=" in line:
-                        k, v = line.split("=", 1)
-                        val = v.strip()
-                        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
-                            val = val[1:-1]
-                        os.environ.setdefault(k.strip(), val)
+                for raw_line in f:
+                    line = raw_line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    if line.startswith("export ") or line.startswith("export\t"):
+                        line = line[6:].strip()
+                    if "=" not in line:
+                        continue
+                    k, v = line.split("=", 1)
+                    key = k.strip()
+                    if not key:
+                        continue
+                    os.environ.setdefault(key, _parse_env_value(v))
             return env_path
     return None
+
+
+def resolve_timezone(tz_name=None):
+    """Resolve an optional IANA timezone name to a tzinfo (None = host system local tz)."""
+    name = str(tz_name or "").strip()
+    if not name:
+        return None
+    try:
+        return ZoneInfo(name)
+    except ZoneInfoNotFoundError:
+        print(
+            f"WARNING: unknown timezone {name!r} in nwr.yaml; falling back to system timezone.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return None
+
+
+def to_display_tz(dt: datetime, tz_name=None) -> datetime:
+    """Convert an aware datetime to the configured IANA timezone (or host local tz)."""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    tz = resolve_timezone(tz_name)
+    return dt.astimezone(tz) if tz is not None else dt.astimezone()
+
+
+def tz_label(dt: datetime) -> str:
+    """Return a concise timezone abbreviation (e.g. 'EST', 'EDT', 'UTC') or 'local'."""
+    abbr = (dt.tzname() or "").strip()
+    return abbr if abbr else "local"
 
 
 US_FIPS_PATH = os.path.join(HERE, "us_fips.json")
@@ -173,7 +237,7 @@ def format_areas(areas_csv, county_names):
             if base:
                 parts.append(f"{prefix}{base} ({raw})")
                 continue
-        parts.append(raw)
+        parts.append(sanitize_ota_text(raw))
     return ", ".join(parts) if parts else "(none)"
 
 
@@ -240,11 +304,12 @@ def resolve_host_attribution(cfg: dict):
 
 
 def to_ascii(text: str) -> str:
-    """Convert UTF-8 alert text to clean 7-bit ASCII for packet radio BBSes."""
+    """Convert UTF-8 alert text to clean printable 7-bit ASCII (keeps newlines/tabs)."""
     text = text.replace("\u2014", "-").replace("\u2013", "-")
     text = text.replace("\u2018", "'").replace("\u2019", "'")
     text = text.replace("\u201c", '"').replace("\u201d", '"')
-    return text.encode("ascii", "ignore").decode("ascii")
+    cleaned = text.encode("ascii", "ignore").decode("ascii")
+    return _ASCII_CTRL_KEEP_NL_RE.sub("", cleaned)
 
 
 def format_area_lines(areas_csv, county_names):
@@ -260,7 +325,7 @@ def format_area_lines(areas_csv, county_names):
             if base:
                 out.append(f"{raw} {prefix}{base}")
                 continue
-        out.append(raw)
+        out.append(sanitize_ota_text(raw))
     return out
 
 
@@ -270,7 +335,7 @@ def _indefinite_article(phrase: str) -> str:
 
 def _resolve_raw_times(raw: str, now=None):
     """Extract (org, purge, issue_dt_utc, expires_dt_utc) from a raw SAME header if valid."""
-    m = _RAW_SAME_RE.search(raw or "")
+    m = SAME_RE.search(sanitize_ota_text(raw or ""))
     if not m:
         return "", "", None, None
     org, _, _, purge, jday_s, hhmm, _ = m.groups()
@@ -279,39 +344,37 @@ def _resolve_raw_times(raw: str, now=None):
     minute = int(hhmm[2:])
     if not (1 <= jday <= 366 and 0 <= hour <= 23 and 0 <= minute <= 59):
         return org, purge, None, None
-    ref = now or datetime.now(timezone.utc)
-    candidates = []
-    for year in (ref.year - 1, ref.year, ref.year + 1):
-        try:
-            dt = datetime(year, 1, 1, hour, minute, tzinfo=timezone.utc) + timedelta(days=jday - 1)
-            if dt.year == year:
-                candidates.append(dt)
-        except ValueError:
-            continue
-    if not candidates:
+    try:
+        issue_dt = resolve_issue_datetime(jday, hour, minute, now=now)
+    except ValueError:
         return org, purge, None, None
-    issue_dt = min(candidates, key=lambda d: abs((d - ref).total_seconds()))
     expires_dt = issue_dt + timedelta(hours=int(purge[:2]), minutes=int(purge[2:]))
     return org, purge, issue_dt, expires_dt
 
 
-def _parse_iso_to_local(iso_text: str):
+def _parse_iso_to_local(iso_text: str, tz_name=None):
     if not iso_text:
         return None
     try:
         dt = datetime.fromisoformat(iso_text)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone()
+        return to_display_tz(dt, tz_name=tz_name)
     except ValueError:
         return None
 
 
-def _format_purge_hhmm(purge: str) -> str:
+def format_purge_duration(purge: str) -> str:
+    """Format SAME HHMM purge duration naturally (e.g. '30 minutes', '1 hour 30 minutes')."""
     p = str(purge or "").strip()
     if len(p) == 4 and p.isdigit():
-        return f"{p[:2]}:{p[2:]}"
-    return p
+        hours = int(p[:2])
+        mins = int(p[2:])
+        parts = []
+        if hours:
+            parts.append(f"{hours} hour" if hours == 1 else f"{hours} hours")
+        if mins or not parts:
+            parts.append(f"{mins} minute" if mins == 1 else f"{mins} minutes")
+        return " ".join(parts)
+    return sanitize_ota_text(p)
 
 
 def build_alert_message(
@@ -330,12 +393,17 @@ def build_alert_message(
     host_callsign="",
     info_email="",
     county_names=None,
+    tz_name="",
     ascii_mode=False,
     max_subject=0,
     wrap_width=0,
 ):
     """Build (subject, body) for an alert start or expiry notification."""
     county_names = county_names if county_names is not None else load_county_names()
+    event = sanitize_ota_text(event).strip().upper()
+    station = sanitize_ota_text(station).strip()
+    raw = sanitize_ota_text(raw).strip()
+    freq = sanitize_ota_text(freq).strip()
     event_name = EVENT_NAMES.get(event, event)
     areas_human = format_areas(areas, county_names)
     area_lines = format_area_lines(areas, county_names)
@@ -343,14 +411,14 @@ def build_alert_message(
 
     # Fill missing org / purge / timestamps from raw SAME header when invoked standalone
     raw_org, raw_purge, raw_issue_dt, raw_expires_dt = _resolve_raw_times(raw)
-    org_code = (org or raw_org or "WXR").strip().upper()
-    purge_code = (purge or raw_purge or "").strip()
+    org_code = sanitize_ota_text(org or raw_org or "WXR").strip().upper()
+    purge_code = sanitize_ota_text(purge or raw_purge or "").strip()
 
-    issue_local = _parse_iso_to_local(issue_utc) or (
-        raw_issue_dt.astimezone() if raw_issue_dt else None
+    issue_local = _parse_iso_to_local(issue_utc, tz_name=tz_name) or (
+        to_display_tz(raw_issue_dt, tz_name=tz_name) if raw_issue_dt else None
     )
-    expires_local = _parse_iso_to_local(expires_utc) or (
-        raw_expires_dt.astimezone() if raw_expires_dt else None
+    expires_local = _parse_iso_to_local(expires_utc, tz_name=tz_name) or (
+        to_display_tz(raw_expires_dt, tz_name=tz_name) if raw_expires_dt else None
     )
 
     org_title, org_mid = ORIGINATOR_NAMES.get(
@@ -369,14 +437,14 @@ def build_alert_message(
         if issue_local and expires_local:
             lead = (
                 f"The {event_name} issued by {org_mid} at "
-                f"{issue_local.strftime('%H:%M')} local time on "
+                f"{issue_local.strftime('%H:%M')} {tz_label(issue_local)} on "
                 f"{issue_local.strftime('%Y/%m/%d')} has EXPIRED at "
-                f"{expires_local.strftime('%H:%M')} local time for the following areas:"
+                f"{expires_local.strftime('%H:%M')} {tz_label(expires_local)} for the following areas:"
             )
         elif expires_local:
             lead = (
                 f"The {event_name} issued by {org_mid} has EXPIRED at "
-                f"{expires_local.strftime('%H:%M')} local time on "
+                f"{expires_local.strftime('%H:%M')} {tz_label(expires_local)} on "
                 f"{expires_local.strftime('%Y/%m/%d')} for the following areas:"
             )
         else:
@@ -386,7 +454,7 @@ def build_alert_message(
         if issue_local:
             lead = (
                 f"{org_title} has issued {article} {event_name} at "
-                f"{issue_local.strftime('%H:%M')} local time on "
+                f"{issue_local.strftime('%H:%M')} {tz_label(issue_local)} on "
                 f"{issue_local.strftime('%Y/%m/%d')} for the following areas:"
             )
         else:
@@ -400,13 +468,15 @@ def build_alert_message(
         lines.append("(none)")
 
     if kind != "end" and purge_code:
-        dur = _format_purge_hhmm(purge_code)
+        dur = format_purge_duration(purge_code)
         lines.append("")
         if expires_local:
-            lines.append(f"This weather alert is in effect for the next {dur} hours")
-            lines.append(f"(expires at {expires_local.strftime('%H:%M')} local time).")
+            lines.append(f"This weather alert is in effect for the next {dur}")
+            lines.append(
+                f"(expires at {expires_local.strftime('%H:%M')} {tz_label(expires_local)})."
+            )
         else:
-            lines.append(f"This weather alert is in effect for the next {dur} hours.")
+            lines.append(f"This weather alert is in effect for the next {dur}.")
 
     lines.append("")
     st_label = station or "unknown"
@@ -437,6 +507,9 @@ def build_alert_message(
     if ascii_mode:
         subject = to_ascii(subject)
         lines = [to_ascii(line) for line in lines]
+    else:
+        subject = sanitize_ota_text(subject) if "\n" in subject else _ASCII_CTRL_KEEP_NL_RE.sub("", subject)
+        lines = [_ASCII_CTRL_KEEP_NL_RE.sub("", line) for line in lines]
 
     if max_subject and len(subject) > max_subject:
         subject = subject[: max_subject - 3].rstrip() + "..."

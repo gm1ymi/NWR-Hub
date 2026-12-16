@@ -8,7 +8,9 @@ banner text files under <aam.output_dir> (default: /var/lib/nwr/aam/):
   - Optional per-county files (<0ssccc>.txt) when aam.per_county_files: true
 
 When no active alerts remain, files are truncated to 0 bytes so AREDN nodes
-automatically clear the status-page banner on their next poll.
+automatically clear the status-page banner on their next poll. If the database
+cannot be read (e.g. locked or corrupt), existing banner files are left
+untouched and the command exits non-zero.
 
 Usage:
   python3 alertd/nwr-aam.py --config /opt/nwr/nwr.yaml
@@ -37,6 +39,7 @@ from nwr_format import (
     load_county_names,
     resolve_extension,
     to_ascii,
+    tz_label,
 )
 
 SAFE_FILENAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*\.txt$")
@@ -78,8 +81,13 @@ def format_banner_line(alert: dict, county_names: dict, cfg: dict) -> str:
     else:
         area_text = "local area"
 
-    exp_local = _parse_iso_to_local(alert.get("expires_utc", ""))
-    until = f" (until {exp_local.strftime('%H:%M')} local)" if exp_local else ""
+    tz_name = str((cfg or {}).get("timezone", "") or "").strip()
+    exp_local = _parse_iso_to_local(alert.get("expires_utc", ""), tz_name=tz_name)
+    until = (
+        f" (until {exp_local.strftime('%H:%M')} {tz_label(exp_local)})"
+        if exp_local
+        else ""
+    )
 
     dial = _short_meshphone(alert.get("freq", ""), cfg)
     dial_part = f" - Dial MeshPhone {dial}" if dial else ""
@@ -88,14 +96,19 @@ def format_banner_line(alert: dict, county_names: dict, cfg: dict) -> str:
 
 
 def fetch_active_alerts(db_path: str, now_utc: datetime, events_filter=None, exclude_events=None):
-    """Return active (non-expired), notified alerts from alerts.db."""
+    """Return active (non-expired), matched alerts from alerts.db.
+
+    Returns [] only when the database does not exist yet or contains zero active
+    alerts. Raises sqlite3.Error / OSError if an existing database cannot be read
+    so callers never wipe live AAM banners on transient DB errors.
+    """
     if not db_path or not os.path.exists(db_path):
         return []
     now_iso = now_utc.isoformat()
     allow = {str(e).strip().upper() for e in (events_filter or []) if str(e).strip()}
     deny = {str(e).strip().upper() for e in (exclude_events or []) if str(e).strip()}
 
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=5.0)
     try:
         rows = conn.execute(
             "SELECT freq, org, event, areas, issue_utc, expires_utc, station, raw "
@@ -103,8 +116,6 @@ def fetch_active_alerts(db_path: str, now_utc: datetime, events_filter=None, exc
             "ORDER BY issue_utc DESC, id DESC",
             (now_iso,),
         ).fetchall()
-    except sqlite3.OperationalError:
-        return []
     finally:
         conn.close()
 
@@ -132,7 +143,8 @@ def fetch_active_alerts(db_path: str, now_utc: datetime, events_filter=None, exc
 
 def atomic_write(path: str, content: str):
     parent = os.path.dirname(os.path.abspath(path))
-    os.makedirs(parent, exist_ok=True)
+    if parent and not os.path.exists(parent):
+        os.makedirs(parent, mode=0o755, exist_ok=True)
     tmp = f"{path}.tmp.{os.getpid()}"
     with open(tmp, "w", encoding="ascii", newline="\n") as f:
         f.write(content)
@@ -199,8 +211,8 @@ def update_aam_files(
             print(text.rstrip("\n") if text else "(empty — banner cleared)")
         return planned
 
-    os.makedirs(out_dir, exist_ok=True)
-    os.chmod(out_dir, 0o755)
+    if not os.path.exists(out_dir):
+        os.makedirs(out_dir, mode=0o755, exist_ok=True)
     for fname, text in planned.items():
         atomic_write(os.path.join(out_dir, fname), text)
     return planned
@@ -223,15 +235,19 @@ def main():
     if now_utc.tzinfo is None:
         now_utc = now_utc.replace(tzinfo=timezone.utc)
 
-    update_aam_files(
-        cfg=cfg,
-        db_path=db_path,
-        config_path=args.config,
-        out_dir_override=args.out_dir,
-        now_utc=now_utc,
-        test_mode=args.test,
-        clear_only=args.clear,
-    )
+    try:
+        update_aam_files(
+            cfg=cfg,
+            db_path=db_path,
+            config_path=args.config,
+            out_dir_override=args.out_dir,
+            now_utc=now_utc,
+            test_mode=args.test,
+            clear_only=args.clear,
+        )
+    except (sqlite3.Error, OSError) as e:
+        print(f"ERROR updating AAM banners (existing files preserved): {e}", file=sys.stderr)
+        return 1
     return 0
 
 

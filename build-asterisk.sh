@@ -1,29 +1,39 @@
 #!/bin/bash
-# build-asterisk.sh — Build & install Asterisk 22 LTS from source on Raspberry Pi 4
+# build-asterisk.sh — Build & install a pinned, SHA256-verified Asterisk 22 LTS release on Pi 4
 # (Raspberry Pi OS Trixie / Bookworm, where apt does not ship an asterisk package).
 # Run as root: sudo /opt/nwr/build-asterisk.sh
+#
+# Override pinned version + checksum if needed:
+#   ASTERISK_VERSION=22.12.0 ASTERISK_SHA256=<sha256> sudo -E /opt/nwr/build-asterisk.sh
 set -euo pipefail
 
-BUILD_DIR="/usr/src/asterisk-build"
-TARBALL="asterisk-22-current.tar.gz"
-URL="https://downloads.asterisk.org/pub/telephony/asterisk/${TARBALL}"
+ASTERISK_VERSION="${ASTERISK_VERSION:-22.12.0}"
+ASTERISK_SHA256="${ASTERISK_SHA256:-f8b2ba98aac6c4ff3376bc0a2868bea6ed577ca684efb7ec739ae6e8ce6e35e2}"
+TARBALL="asterisk-${ASTERISK_VERSION}.tar.gz"
+URL="https://downloads.asterisk.org/pub/telephony/asterisk/releases/${TARBALL}"
+
+BUILD_DIR="$(mktemp -d -t asterisk-build.XXXXXX)"
+cleanup() {
+    rm -rf "$BUILD_DIR"
+}
+trap cleanup EXIT
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y \
-    build-essential wget curl subversion git pkg-config \
+    build-essential wget curl pkg-config ca-certificates \
     libssl-dev libncurses-dev libsqlite3-dev uuid-dev libxml2-dev \
-    libedit-dev libjansson-dev libsrtp2-dev libsystemd-dev
+    libedit-dev libjansson-dev libsrtp2-dev libsystemd-dev \
+    libxslt1-dev libgsm1-dev
 
-mkdir -p "$BUILD_DIR"
 cd "$BUILD_DIR"
-rm -rf asterisk-22.* "$TARBALL"
-wget -q --show-progress "$URL"
-tar -xzf "$TARBALL"
-cd asterisk-22.*
+wget -q --show-progress "$URL" -O "$TARBALL"
 
-# Install any remaining Debian prerequisites non-interactively
-contrib/scripts/install_prereq install || true
+echo "Verifying SHA-256 checksum for ${TARBALL}..."
+echo "${ASTERISK_SHA256}  ${TARBALL}" | sha256sum -c -
+
+tar -xzf "$TARBALL"
+cd "asterisk-${ASTERISK_VERSION}"
 
 # GCC 14 (Debian 13 / Trixie) compatibility insurance for bundled C libraries
 export CFLAGS="${CFLAGS:-} -Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types"
@@ -114,5 +124,5 @@ for _ in $(seq 1 15); do
 done
 
 echo
-echo "Asterisk installed and running:"
+echo "Asterisk ${ASTERISK_VERSION} installed and running:"
 asterisk -rx "core show version" || true
