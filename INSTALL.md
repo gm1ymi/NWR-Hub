@@ -343,7 +343,7 @@ journalctl -u nwr-airband -u nwr-samed -f
 ```bash
 cd ~/NWR-Hub
 git pull
-sudo cp -r capture feeder samed alertd tests generate-config.py nwr_config.py build-asterisk.sh install.sh /opt/nwr/
+sudo cp -r capture feeder samed alertd systemd tests generate-config.py nwr_config.py build-asterisk.sh install.sh /opt/nwr/
 sudo chown -R root:root /opt/nwr
 sudo chown root:nwr /opt/nwr/nwr.yaml && sudo chmod 0640 /opt/nwr/nwr.yaml
 sudo chmod 0755 /opt/nwr/generate-config.py /opt/nwr/build-asterisk.sh /opt/nwr/install.sh \

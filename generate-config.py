@@ -19,7 +19,7 @@ ALERTD_DIR = os.path.join(HERE, "alertd")
 if ALERTD_DIR not in sys.path:
     sys.path.insert(0, ALERTD_DIR)
 from nwr_config import FREQS, load_yaml
-from nwr_format import load_env
+from nwr_format import parse_env_file
 
 SECRET_FILES = {"iax_nwr_pbx.conf", "iax_nwr_hub.conf"}
 
@@ -28,12 +28,22 @@ _EXAMPLE_CALLSIGNS = {"162.425": "WXM45", "162.450": "WWH35", "162.550": "WXL31"
 
 
 def resolve_iax_secret(cfg, env_path=None):
-    """Resolve IAX2 shared secret from IAX_SECRET (.env / env) or legacy nwr.yaml."""
+    """Resolve IAX2 shared secret from IAX_SECRET (.env / env) or legacy nwr.yaml.
+
+    Reads .env into a local dict without mutating os.environ so unrelated
+    credentials (SMTP/BBS) are never leaked into process environment.
+    """
+    env_secret = ""
     if env_path is not None:
-        load_env(env_path)
+        env_secret = parse_env_file(env_path).get("IAX_SECRET", "").strip()
     else:
-        load_env()
-    env_secret = os.environ.get("IAX_SECRET", "").strip()
+        env_secret = os.environ.get("IAX_SECRET", "").strip()
+        if not env_secret:
+            for candidate in (os.path.join(HERE, ".env"), "/opt/nwr/.env"):
+                val = parse_env_file(candidate).get("IAX_SECRET", "").strip()
+                if val:
+                    env_secret = val
+                    break
     yaml_secret = str(cfg.get("iax_secret", "") or "").strip()
     if env_secret:
         return env_secret, "env"

@@ -109,9 +109,21 @@ install_dir: "/opt/nwr"
         f.write(text.strip() + "\n")
 
 
+def clean_test_env():
+    """Return a copy of os.environ scrubbed of any live SMTP/BBS/IAX credentials."""
+    env = dict(os.environ)
+    for k in list(env.keys()):
+        if k.startswith(("SMTP_", "BBS_")) or k in ("ALERT_TO", "IAX_SECRET"):
+            env.pop(k, None)
+    return env
+
+
 class TestConfigGenerator(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="nwr-gen-")
+        self.empty_env = os.path.join(self.tmp, ".empty.env")
+        with open(self.empty_env, "w", encoding="utf-8") as f:
+            f.write("")
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -120,7 +132,7 @@ class TestConfigGenerator(unittest.TestCase):
         cfg_path = os.path.join(self.tmp, "nwr.yaml")
         out_dir = os.path.join(self.tmp, "out")
         make_test_yaml(cfg_path, deployment="separate", ivr_extension="4900")
-        gen_mod.generate(cfg_path, out_dir)
+        gen_mod.generate(cfg_path, out_dir, env_path=self.empty_env)
 
         with open(os.path.join(out_dir, "rtl_airband.conf"), encoding="utf-8") as f:
             airband = f.read()
@@ -193,16 +205,25 @@ class TestConfigGenerator(unittest.TestCase):
         out_dir = os.path.join(self.tmp, "out-env")
         make_test_yaml(cfg_path)
         with open(env_path, "w", encoding="utf-8") as f:
-            f.write('export IAX_SECRET="env-strong-secret" # inline comment\n')
+            f.write(
+                'export IAX_SECRET="env-strong-secret" # inline comment\n'
+                'BBS_PASS=should-not-leak-into-environ\n'
+            )
         old_val = os.environ.pop("IAX_SECRET", None)
+        old_bbs = os.environ.pop("BBS_PASS", None)
         try:
             gen_mod.generate(cfg_path, out_dir, env_path=env_path)
             with open(os.path.join(out_dir, "iax_nwr_hub.conf"), encoding="utf-8") as f:
                 self.assertIn("secret=env-strong-secret", f.read())
+            # Must not pollute os.environ with unrelated .env keys
+            self.assertNotIn("BBS_PASS", os.environ)
         finally:
             os.environ.pop("IAX_SECRET", None)
+            os.environ.pop("BBS_PASS", None)
             if old_val is not None:
                 os.environ["IAX_SECRET"] = old_val
+            if old_bbs is not None:
+                os.environ["BBS_PASS"] = old_bbs
 
         # Issue #13: fallback YAML parser preserves unquoted 162.400 key and rejects unsupported constructs
         parsed = cfg_mod._fallback_safe_load('extensions:\n  162.400: "4901"\n')
@@ -216,7 +237,7 @@ class TestConfigGenerator(unittest.TestCase):
         cfg_path = os.path.join(self.tmp, "nwr.yaml")
         out_dir = os.path.join(self.tmp, "out")
         make_test_yaml(cfg_path, deployment="colocated", ivr_extension="4900")
-        gen_mod.generate(cfg_path, out_dir)
+        gen_mod.generate(cfg_path, out_dir, env_path=self.empty_env)
 
         with open(os.path.join(out_dir, "extensions_nwr_colocated.conf"), encoding="utf-8") as f:
             coloc = f.read()
@@ -826,6 +847,7 @@ class TestSameParserAndMailer(unittest.TestCase):
             )
 
         # Standalone nwr-mailer.py resolves extension from nwr.yaml without --extension
+        # Always use RWT (Required Weekly Test) and a scrubbed env so tests never touch live creds.
         res = subprocess.run(
             [
                 sys.executable,
@@ -833,7 +855,7 @@ class TestSameParserAndMailer(unittest.TestCase):
                 "--kind",
                 "end",
                 "--event",
-                "TOR",
+                "RWT",
                 "--areas",
                 "036043",
                 "--station",
@@ -841,12 +863,13 @@ class TestSameParserAndMailer(unittest.TestCase):
                 "--freq",
                 "162.425",
                 "--raw",
-                "ZCZC-WXR-TOR-036043+0030-3421800-KALY/NWS-",
+                "ZCZC-WXR-RWT-036043+0030-3421800-KALY/NWS-",
                 "--config",
                 self.cfg_path,
                 "--env",
                 env_path,
             ],
+            env=clean_test_env(),
             capture_output=True,
             text=True,
             check=True,
@@ -857,7 +880,7 @@ class TestSameParserAndMailer(unittest.TestCase):
 
         self.assertEqual(res.returncode, 0)
         self.assertEqual(len(received), 1)
-        self.assertIn("[NWR EXPIRED] Tornado Warning", received[0])
+        self.assertIn("[NWR EXPIRED] Required Weekly Test", received[0])
         self.assertIn("036043 Herkimer County, NY", received[0])
         self.assertIn("has EXPIRED", received[0])
         self.assertIn("Listen live on MeshPhone: dial 555-4902 (4902 locally)", received[0])
@@ -1065,7 +1088,7 @@ class TestPacketBBS(unittest.TestCase):
                     "--port",
                     str(port),
                     "--event",
-                    "TOR",
+                    "RWT",
                     "--areas",
                     "036043",
                     "--station",
@@ -1073,12 +1096,13 @@ class TestPacketBBS(unittest.TestCase):
                     "--freq",
                     "162.425",
                     "--raw",
-                    "ZCZC-WXR-TOR-036043+0030-3421800-KALY/NWS-",
+                    "ZCZC-WXR-RWT-036043+0030-3421800-KALY/NWS-",
                     "--config",
                     self.cfg_path,
                     "--env",
                     env_path,
                 ],
+                env=clean_test_env(),
                 capture_output=True,
                 text=True,
                 check=True,
@@ -1093,8 +1117,8 @@ class TestPacketBBS(unittest.TestCase):
         self.assertEqual(items["user"], "N0CALL")
         self.assertEqual(items["pass"], "jnos-secret")
         self.assertEqual(items["cmd"], "SB WXM45@WXALRT")
-        self.assertIn("Tornado Warning", items["subject"])
-        self.assertIn("The National Weather Service has issued a Tornado Warning", items["body"])
+        self.assertIn("Required Weekly Test", items["subject"])
+        self.assertIn("The National Weather Service has issued a Required Weekly Test", items["body"])
         self.assertIn("036043 Herkimer County, NY", items["body"])
         self.assertIn("This weather alert is in effect for the next 30 minutes", items["body"])
         self.assertIn("Listen live on MeshPhone: dial 555-4902 (4902 locally)", items["body"])
@@ -1193,20 +1217,20 @@ class TestAREDNAAM(unittest.TestCase):
             min_votes=1,
         )
         try:
-            # Post two overlapping active alerts (+0030 and +0100)
+            # Post two overlapping test alerts (+0030 RWT and +0100 DMO Practice/Demo)
             proc.process_line(
-                "[162.425] EAS: ZCZC-WXR-TOR-036043+0030-3421800-KALY/NWS-", now=t0
+                "[162.425] EAS: ZCZC-WXR-RWT-036043+0030-3421800-KALY/NWS-", now=t0
             )
             proc.process_line(
-                "[162.425] EAS: ZCZC-WXR-FFW-236043+0100-3421800-KALY/NWS-", now=t0
+                "[162.425] EAS: ZCZC-WXR-DMO-236043+0100-3421800-KALY/NWS-", now=t0
             )
 
             wx_path = os.path.join(self.aam_dir, "wx.txt")
             self.assertTrue(os.path.exists(wx_path))
             with open(wx_path, encoding="ascii") as f:
                 content = f.read()
-            self.assertIn("[NWR] TORNADO WARNING - Herkimer County, NY", content)
-            self.assertIn("[NWR] FLASH FLOOD WARNING - N Herkimer County, NY", content)
+            self.assertIn("[NWR] REQUIRED WEEKLY TEST - Herkimer County, NY", content)
+            self.assertIn("[NWR] PRACTICE/DEMO WARNING - N Herkimer County, NY", content)
             self.assertIn("Dial MeshPhone 555-4902", content)
 
             # Serve via built-in HTTP server and verify GET + security headers/timeout (Issue #9)
@@ -1221,8 +1245,8 @@ class TestAREDNAAM(unittest.TestCase):
                     self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
                     self.assertIn("charset=us-ascii", resp.headers.get("Content-Type", ""))
                     body = resp.read().decode("ascii")
-                    self.assertIn("TORNADO WARNING", body)
-                    self.assertIn("FLASH FLOOD WARNING", body)
+                    self.assertIn("REQUIRED WEEKLY TEST", body)
+                    self.assertIn("PRACTICE/DEMO WARNING", body)
 
                 # Directory listing & traversal must return 404
                 for bad_path in ("/aam/", "/aam/../nwr.yaml", "/nwr.yaml", "/etc/passwd"):
@@ -1255,14 +1279,14 @@ class TestAREDNAAM(unittest.TestCase):
             )
             self.assertNotEqual(res.returncode, 0)
             with open(wx_path, encoding="ascii") as f:
-                self.assertIn("TORNADO WARNING", f.read())
+                self.assertIn("REQUIRED WEEKLY TEST", f.read())
 
-            # After 40 minutes: TOR (+0030) expires, FFW (+0100) stays active
+            # After 40 minutes: RWT (+0030) expires, DMO (+0100) stays active
             proc.check_expiries(now=t0 + timedelta(minutes=40))
             with open(wx_path, encoding="ascii") as f:
                 mid = f.read()
-            self.assertNotIn("TORNADO WARNING", mid)
-            self.assertIn("FLASH FLOOD WARNING", mid)
+            self.assertNotIn("REQUIRED WEEKLY TEST", mid)
+            self.assertIn("PRACTICE/DEMO WARNING", mid)
 
             # After 70 minutes: both expired -> wx.txt cleared to 0 bytes
             proc.check_expiries(now=t0 + timedelta(minutes=70))
@@ -1290,12 +1314,12 @@ class TestAREDNAAM(unittest.TestCase):
         )
         try:
             proc.process_line(
-                "[162.425] EAS: ZCZC-WXR-SVR-236043+0030-3421800-KALY/NWS-", now=t0
+                "[162.425] EAS: ZCZC-WXR-RWT-236043+0030-3421800-KALY/NWS-", now=t0
             )
             county_file = os.path.join(self.aam_dir, "036043.txt")
             self.assertTrue(os.path.exists(county_file))
             with open(county_file, encoding="ascii") as f:
-                self.assertIn("SEVERE THUNDERSTORM WARNING", f.read())
+                self.assertIn("REQUIRED WEEKLY TEST", f.read())
 
             # Clear on expiry
             aam_mod.update_aam_files(

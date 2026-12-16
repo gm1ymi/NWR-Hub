@@ -134,37 +134,50 @@ def _parse_env_value(raw_val: str) -> str:
     return val
 
 
-def load_env(explicit_path=None):
-    """Load key=value pairs from .env without overriding existing env vars.
+def parse_env_file(env_path: str) -> dict:
+    """Parse key=value pairs from a .env file into a dict without mutating os.environ."""
+    values = {}
+    if not env_path or not os.path.exists(env_path):
+        return values
+    with open(env_path, encoding="utf-8") as f:
+        for raw_line in f:
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export ") or line.startswith("export\t"):
+                line = line[6:].strip()
+            if "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            key = k.strip()
+            if not key:
+                continue
+            values[key] = _parse_env_value(v)
+    return values
 
-    Supports optional `export KEY=value` prefixes, quoted values, and inline
-    `# comments` on unquoted values.
+
+def load_env(explicit_path=None):
+    """Load key=value pairs from .env into os.environ.
+
+    When explicit_path is given (--env), its entries take precedence over
+    inherited environment variables so isolated runs never leak live credentials.
+    Otherwise, existing process environment variables take precedence.
     """
-    candidates = []
     if explicit_path:
-        candidates.append(explicit_path)
-    else:
-        candidates += [
-            os.path.join(ROOT, ".env"),
-            os.path.join(HERE, ".env"),
-            "/opt/nwr/.env",
-        ]
-    for env_path in candidates:
+        if os.path.exists(explicit_path):
+            for key, val in parse_env_file(explicit_path).items():
+                os.environ[key] = val
+            return explicit_path
+        return None
+
+    for env_path in (
+        os.path.join(ROOT, ".env"),
+        os.path.join(HERE, ".env"),
+        "/opt/nwr/.env",
+    ):
         if env_path and os.path.exists(env_path):
-            with open(env_path, encoding="utf-8") as f:
-                for raw_line in f:
-                    line = raw_line.strip()
-                    if not line or line.startswith("#"):
-                        continue
-                    if line.startswith("export ") or line.startswith("export\t"):
-                        line = line[6:].strip()
-                    if "=" not in line:
-                        continue
-                    k, v = line.split("=", 1)
-                    key = k.strip()
-                    if not key:
-                        continue
-                    os.environ.setdefault(key, _parse_env_value(v))
+            for key, val in parse_env_file(env_path).items():
+                os.environ.setdefault(key, val)
             return env_path
     return None
 

@@ -43,7 +43,7 @@ udevadm trigger 2>/dev/null || true
 id nwr >/dev/null 2>&1 || useradd -r -m -G audio,plugdev nwr
 mkdir -p /opt/nwr /var/lib/nwr /var/lib/nwr/aam
 
-cp -r capture feeder samed alertd tests generate-config.py nwr_config.py build-asterisk.sh install.sh .env.example README.md INSTALL.md /opt/nwr/
+cp -r capture feeder samed alertd systemd tests generate-config.py nwr_config.py build-asterisk.sh install.sh .env.example README.md INSTALL.md /opt/nwr/
 if [ ! -f /opt/nwr/nwr.yaml ]; then
     cp nwr.yaml /opt/nwr/nwr.yaml
 else
