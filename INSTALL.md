@@ -387,12 +387,41 @@ Recommended host-level steps on the Pi:
 
 ---
 
-## 14. Quick Troubleshooting
+## 14. Optional: SD Card Longevity (`log2ram`)
+
+For 24/7 Raspberry Pi appliances, moving `/var/log` (both `systemd-journald` and `/var/log/asterisk`) into RAM avoids routine SD card wear while keeping `/var/lib/nwr` (`alerts.db`, `same.log`, `aam/wx.txt`) safely persistent on disk.
+
+On **Raspberry Pi OS Trixie**, `log2ram` is in the official Debian repository:
+```bash
+sudo apt-get update
+sudo apt-get install -y log2ram
+```
+*(On **Bookworm**, install from the upstream `azlux/log2ram` repository, or set `Storage=volatile` in `/etc/systemd/journald.conf.d/volatile.conf` to keep `journald` logs in RAM.)*
+
+Ensure `/etc/log2ram.conf` has `SIZE=128M` (or `256M` on 2+ GB Pis), cap `journald` so `/var/log/journal` can never fill the RAM disk, and reboot:
+```bash
+sudo mkdir -p /etc/systemd/journald.conf.d
+sudo tee /etc/systemd/journald.conf.d/log2ram-cap.conf >/dev/null <<'EOF'
+[Journal]
+SystemMaxUse=40M
+EOF
+sudo reboot
+```
+
+After rebooting, verify `log2ram` is mounted on `/var/log`:
+```bash
+df -h /var/log
+systemctl status log2ram asterisk nwr-airband nwr-samed nwr-aam --no-pager
+```
+
+---
+
+## 15. Quick Troubleshooting
 
 | Symptom | What to Check |
 |---|---|
 | `usb_claim_interface error -6` | Reboot after `install.sh` (or run `sudo rmmod dvb_usb_rtl28xxu`), ensure `nwr-one-channel.sh` isn't also running alongside `nwr-airband.service`. |
-| `iax2 show peers` shows `UNREACHABLE` | Verify `nwr_hub_host`/`pbx_host` DNS or IP reachability, UDP port `4569` open between boxes, and identical `iax_secret` + `pbx_callsign` on both sides. |
+| `iax2 show peers` shows `UNREACHABLE` | Verify `nwr_hub_host`/`pbx_host` DNS or IP reachability, UDP port `4569` open between boxes, and identical `IAX_SECRET` + `pbx_callsign` on both sides. |
 | 7-digit works, 4-digit is silent | Confirm your 4-digit `exten =>` rules are under `[from-internal-custom]` in `/etc/asterisk/extensions_custom.conf` on the MeshPhone PBX and run `asterisk -rx "dialplan show <ext>@from-internal"`. |
 | Call connects but hears silence | Watch `sudo asterisk -rvvv` on the NWR-Hub Pi, confirm `nwr-airband.service` is running, and verify `asterisk -rx "moh show classes"` lists `nwr-162.425`. |
 | IVR plays digits instead of full voice menu | Run `sudo -u nwr python3 /opt/nwr/feeder/build-ivr-prompt.py` and verify `/var/lib/nwr/sounds/nwr-ivr.wav` is readable (`chmod 644`). |
