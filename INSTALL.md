@@ -168,6 +168,11 @@ Update these sections for your station (values below are examples — replace wi
      http_port: 8088
    ```
 
+5. **Tuning SDR Gain (`sdr.gain`):**
+   - The default `sdr.gain: 40.0` is near maximum on an R820T2/R828D RTL-SDR and can overload the 8-bit front end when strong local FM broadcast (`88–108 MHz`), VHF paging, or nearby NWR transmitters are present — raising the noise floor and making weaker NWR channels hissy or dropping SAME headers.
+   - R820T2/R828D dongles support hardware gain steps all the way down to `0.0` dB (`0.0, 0.9, 1.4, 2.7, 3.7, 7.7, 8.7, 12.5, 14.4, 15.7, 16.6, 19.7, 20.7, 22.9, 25.4, 28.0, 29.7, 32.8, 33.8, 36.4, 37.2, 38.6, 40.2, 42.1, 43.4, 43.9, 44.5, 48.0, 49.6`); `rtl_airband` snaps to the nearest step.
+   - If weaker channels sound static-y compared to a dedicated VHF receiver on the same antenna, step `sdr.gain` down (e.g., `32.8` → `28.0` → `22.9` → `19.7` → `16.6` → `12.5`), re-run `sudo python3 /opt/nwr/generate-config.py && sudo systemctl restart nwr-airband.service`, and listen for the lowest-noise setting. An inline **88–108 MHz FM Broadcast Block Filter** also dramatically improves weak-channel SNR.
+
 ---
 
 ## 6. Configure Secrets in `/opt/nwr/.env`
@@ -427,3 +432,4 @@ systemctl status log2ram asterisk nwr-airband nwr-samed nwr-aam --no-pager
 | IVR plays digits instead of full voice menu | Run `sudo -u nwr python3 /opt/nwr/feeder/build-ivr-prompt.py` and verify `/var/lib/nwr/sounds/nwr-ivr.wav` is readable (`chmod 644`). |
 | Phone display only shows extension number (not station callsign/freq) | Re-generate configs (`generate-config.py`) to include `CONNECTEDLINE(name,i)` + `Dial(...,,I)`, and in FreePBX set your phone extension's **Advanced → Send RPID** to **`Send P-Asserted-Identity header`** (`send_pai=yes` in PJSIP). |
 | JNOS/BPQ post times out | Run `nwr-bbs.py` manually without `--test` to see the exact prompt text where it waited; verify `host`, `port` (`23` JNOS / `8010` BPQ), `bbs_command`, and `BBS_PASS` in `/opt/nwr/.env`. |
+| Static on weaker channels or truncated SAME headers in `same.log` | Lower `sdr.gain` in `nwr.yaml` (try `28.0`, `22.9`, `19.7`, `16.6`, `12.5`), re-run `generate-config.py`, and restart `nwr-airband.service`. Also consider an inline `88–108 MHz` FM broadcast notch filter and a shielded USB 2.0 extension away from Pi 4 RF noise. |
