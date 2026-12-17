@@ -8,8 +8,8 @@ and channel-tagged lines produced by samed/nwr-same-bridge.py:
   [162.425] EAS: ZCZC-WXR-RWT-036043+0030-3421800-KALY/NWS-
 
 Features:
-- 2-of-3 SAME header voting (configurable via same_min_votes / --min-votes) to reject
-  single-copy OTA bit flips before alerting.
+- Optional N-of-3 SAME header voting (default same_min_votes=1 since multimon-ng -q -a EAS
+  already performs 2-of-3 voting internally; set same_min_votes=2 for unvoted decoders).
 - Strips non-printable ASCII from all OTA-derived fields at parse time.
 - Accepts real NWS 8-char station IDs including '/' (e.g. KALY/NWS, KBGM/NWS).
 - Matches sub-county FIPS prefixes (036043 matches 036043 and 136043..936043; 000000 national;
@@ -358,7 +358,7 @@ class SameProcessor:
         self.bbs_path = bbs_path
         self.aam_path = aam_path
 
-        cfg_votes = self.cfg.get("same_min_votes", 2)
+        cfg_votes = self.cfg.get("same_min_votes", 1)
         self.min_votes = max(1, int(min_votes if min_votes is not None else cfg_votes))
         self.vote_window_sec = float(vote_window_sec)
         self._votes = {}  # vote_key -> (count, first_seen_utc)
@@ -885,7 +885,7 @@ def main():
         "--min-votes",
         type=int,
         default=None,
-        help="Minimum matching SAME header copies required (default: same_min_votes from nwr.yaml or 2)",
+        help="Minimum matching SAME header copies required (default: same_min_votes from nwr.yaml or 1; multimon-ng -q already does 2-of-3 voting internally)",
     )
     ap.add_argument("--check-expiries", action="store_true", help="Also run expiry check at exit")
     ap.add_argument("--test", action="store_true", help="Print alerts instead of sending")

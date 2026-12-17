@@ -101,9 +101,11 @@ notify_on_expiry: true
 # "America/Chicago", "America/Denver", "America/Los_Angeles"). Leave "" to use host tz.
 timezone: ""
 
-# Require at least N identical copies of the 3-burst SAME header before alerting
-# (2 prevents single-copy OTA bit flips from generating false alerts; 1 for weak signals).
-same_min_votes: 2
+# Minimum matching SAME header copies required by nwr-samed before alerting.
+# Default is 1 because `multimon-ng -q -a EAS` ALREADY performs 2-of-3 header
+# voting internally (MIN_IDENTICAL_MSGS=2) and emits only ONE validated `EAS: ZCZC-...`
+# line per alert. Only set to 2 if feeding an external unvoted decoder stream.
+same_min_votes: 1
 
 # Suppress stale "EXPIRED" email/BBS floods for alerts that expired longer ago than
 # this many minutes during daemon downtime (AAM banners still update cleanly).

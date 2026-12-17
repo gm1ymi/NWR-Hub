@@ -764,8 +764,9 @@ class TestSameParserAndMailer(unittest.TestCase):
             check=True,
         )
         out = res.stdout
-        # With default min_votes=2: each 3-copy burst -> pending_vote, notified/logged, 1 dup = 3 dups
-        self.assertEqual(out.count("dup (2nd/3rd copy):"), 3)
+        # Default min_votes=1 (multimon-ng -q already votes 2-of-3 internally):
+        # 3 bursts of 3 copies each -> 1 processed + 2 dup per burst = 6 dups total
+        self.assertEqual(out.count("dup (2nd/3rd copy):"), 6)
         self.assertIn("Subject: [NWR] Required Weekly Test — Herkimer County, NY (036043)", out)
         self.assertIn("Subject: [NWR] Severe Thunderstorm Warning — N Herkimer County, NY (236043)", out)
         self.assertIn("Listen live on MeshPhone: dial 555-4902 (4902 locally)", out)

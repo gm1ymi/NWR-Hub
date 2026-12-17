@@ -137,7 +137,7 @@ Update these sections for your station (values below are examples — replace wi
    events: []                        # Empty = all events
    notify_on_expiry: true
    timezone: "America/New_York"      # IANA timezone for timestamps & AAM banners (blank = host tz)
-   same_min_votes: 2                 # Require 2 identical copies of the 3-burst SAME header (1 for fringe RX)
+   same_min_votes: 1                 # multimon-ng -q already performs 2-of-3 voting internally
    expiry_grace_minutes: 30          # Suppress stale EXPIRED notices after downtime
 
    # Station attribution shown in the disclaimer footer of email and packet alerts
