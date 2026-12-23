@@ -1,6 +1,6 @@
-# NWR-Hub — Complete Step-by-Step Installation Guide (Raspberry Pi 4)
+# NWR-Hub — Complete Step-by-Step Installation Guide (Raspberry Pi 4 / Pi 3B)
 
-This guide walks through installing **NWR-Hub** from scratch on a **Raspberry Pi 4** running **Raspberry Pi OS Lite (64-bit, Trixie or Bookworm)** and connecting it to your **MeshPhone PBX**, **SMTP email**, and **JNOS / BPQ packet BBS**.
+This guide walks through installing **NWR-Hub** from scratch on a **Raspberry Pi 4** or **Raspberry Pi 3B** running **Raspberry Pi OS Lite (Trixie or Bookworm)** and connecting it to your **MeshPhone PBX**, **SMTP email**, **JNOS / BPQ packet BBS**, and **AREDN Alert Messages (AAM)**.
 
 ---
 
@@ -8,18 +8,25 @@ This guide walks through installing **NWR-Hub** from scratch on a **Raspberry Pi
 
 | Component | Recommendation |
 |---|---|
-| **Raspberry Pi 4** | 2 GB / 4 GB / 8 GB (1 GB works too; build scripts auto-cap compile jobs) |
-| **Power Supply** | Official 5V / 3A USB-C PSU (RTL-SDR draws ~300 mA continuously; weak supplies cause USB brownouts) |
+| **Raspberry Pi** | **Pi 4** (2 / 4 / 8 GB recommended) or **Pi 3B** (1 GB supported — see Pi 3B notes below) |
+| **Power Supply** | Official **5V / 3A USB-C** (Pi 4) or **5V / 2.5A micro-USB** (Pi 3B) — RTL-SDR draws ~300 mA continuously; weak supplies cause USB brownouts |
 | **RTL-SDR Dongle** | RTL-SDR Blog V3/V4 or any R820T2/TCXO dongle (TCXO prevents frequency drift across the 7 narrowband channels) |
-| **USB Connection** | Plug into a **black USB 2.0 port** using a short (1–3 ft) shielded USB extension cable — avoids Pi 4 blue USB 3.0 RF noise and keeps the dongle cool |
+| **USB Connection** | On Pi 4, plug into a **black USB 2.0 port** using a short (1–3 ft) shielded USB extension cable (avoids blue USB 3.0 RF noise and keeps the dongle cool); Pi 3B ports are all USB 2.0 |
 | **Antenna** | 19" VHF whip or outdoor 1/4-wave VHF antenna tuned near 162 MHz |
-| **OS** | Raspberry Pi OS Lite **64-bit** (Trixie or Bookworm) |
+| **OS** | Raspberry Pi OS Lite **64-bit** (Trixie or Bookworm); **32-bit Lite** also works and saves ~15–25% RAM on a 1 GB Pi 3B |
+
+### Raspberry Pi 3B (1 GB RAM) Optimization Notes
+NWR-Hub runs comfortably on a Pi 3B (~250–350 MB runtime RAM) with four recommended tweaks:
+1. **Limit `same_frequencies` in `/opt/nwr/nwr.yaml`:** List only the 2–3 NWR frequencies you actually receive locally (e.g., `same_frequencies: ["162.425", "162.450", "162.550"]`). All 7 channels still stream live audio on Asterisk/MeshPhone, while cutting `nwr-samed` CPU and heat by more than half.
+2. **Swap during Asterisk build:** Ensure at least **1 GB of swap** is enabled while compiling Asterisk 22 LTS so GCC does not run out of memory (build scripts already auto-cap to `make -j2`; expect ~40–60 minutes on a Pi 3B vs ~10–15 minutes on a Pi 4).
+3. **Smaller `log2ram` allocation (Section 14):** Set `SIZE=64M` in `/etc/log2ram.conf` and `SystemMaxUse=25M` in `journald` instead of `128M`/`40M` so RAM logs stay well within 1 GB.
+4. **Check for voltage sag:** After plugging in the RTL-SDR, verify `vcgencmd get_throttled` returns `0x0` (under-voltage drops USB samples and causes missed SAME decodes).
 
 ---
 
 ## 2. Clone NWR-Hub and Run the Base Installer
 
-SSH into your Raspberry Pi 4 and run:
+SSH into your Raspberry Pi and run:
 
 ```bash
 sudo apt-get update
@@ -50,7 +57,7 @@ Verify it installed cleanly:
 /usr/local/bin/rtl_airband -v
 ```
 
-### 3b. Build Asterisk 22 LTS (~10–15 minutes)
+### 3b. Build Asterisk 22 LTS (~10–15 minutes on Pi 4; ~40–60 minutes on Pi 3B)
 *(Required on Raspberry Pi OS Bookworm and Trixie, where `apt` does not ship an installable `asterisk` package. Skip this step only if `install.sh` installed Asterisk from `apt`.)*
 
 ```bash
@@ -403,7 +410,7 @@ sudo apt-get install -y log2ram
 ```
 *(On **Bookworm**, install from the upstream `azlux/log2ram` repository, or set `Storage=volatile` in `/etc/systemd/journald.conf.d/volatile.conf` to keep `journald` logs in RAM.)*
 
-Ensure `/etc/log2ram.conf` has `SIZE=128M` (or `256M` on 2+ GB Pis), cap `journald` so `/var/log/journal` can never fill the RAM disk, and reboot:
+Ensure `/etc/log2ram.conf` has `SIZE=128M` (or `256M` on 2+ GB Pis; use **`SIZE=64M`** on a 1 GB Pi 3B), cap `journald` so `/var/log/journal` can never fill the RAM disk (`SystemMaxUse=40M` on Pi 4, or **`25M`** on a 1 GB Pi 3B), and reboot:
 ```bash
 sudo mkdir -p /etc/systemd/journald.conf.d
 sudo tee /etc/systemd/journald.conf.d/log2ram-cap.conf >/dev/null <<'EOF'

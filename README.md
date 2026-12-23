@@ -1,14 +1,15 @@
 # NWR-Hub
 
-One RTL-SDR on a Raspberry Pi receives all seven NOAA Weather Radio (NWR)
+One RTL-SDR on a **Raspberry Pi 4 or Raspberry Pi 3B** receives all seven NOAA Weather Radio (NWR)
 channels simultaneously with **RTLSDR-Airband (multichannel NFM)**, exposes each
-channel as an extension on your **MeshPhone PBX** via Asterisk `MusicOnHold`
+channel as an extension (plus optional spoken IVR) on your **MeshPhone PBX** via Asterisk `MusicOnHold`
 (`mode=custom`), decodes **SAME** alert headers across all channels, and sends
-start/expiry notifications via SMTP email and JNOS/BPQ packet BBS (`SB <callsign>@WXALRT`).
+start/expiry notifications via SMTP email, JNOS/BPQ packet BBS (`SB <callsign>@WXALRT`),
+and **AREDN Alert Messages (AAM)**.
 
 ## Quick Start
 
-> For a full walkthrough from a fresh Raspberry Pi 4 through Asterisk, MeshPhone PBX, IVR, SMTP, and JNOS/BPQ setup, see **[`INSTALL.md`](INSTALL.md)**.
+> For a full walkthrough from a fresh **Raspberry Pi 4 or Raspberry Pi 3B** (including Pi 3B 1 GB tuning) through Asterisk, MeshPhone PBX, IVR, SMTP, JNOS/BPQ, and AREDN AAM setup, see **[`INSTALL.md`](INSTALL.md)**.
 
 ### 1. Fill in `nwr.yaml`
 Edit [`nwr.yaml`](nwr.yaml) — it is the single source of truth for everything in this kit:
@@ -18,10 +19,10 @@ Edit [`nwr.yaml`](nwr.yaml) — it is the single source of truth for everything 
 | `office_code` | Your MeshPhone PBX's 3-digit office code |
 | `extensions` | Seven unused 4-digit extensions (one per NWR frequency) |
 | `ivr_extension` | Optional 4-digit IVR extension ("press 1..7") |
-| `nwr_hub_host`, `pbx_host`, `pbx_callsign`, `iax_secret` | IAX2 trunk settings (for `deployment: separate`) |
+| `nwr_hub_host`, `pbx_host`, `pbx_callsign` | IAX2 trunk settings (for `deployment: separate`; put `IAX_SECRET` in `.env`) |
 | `counties` | 6-digit SAME/FIPS county codes for your area (see `weather.gov/nwr`; leading `0` automatically matches partial-county warnings) |
 
-Copy `.env.example` to `.env` (or `/opt/nwr/.env` on the Pi), fill in your SMTP
+Copy `.env.example` to `.env` (or `/opt/nwr/.env` on the Pi), fill in `IAX_SECRET` and your SMTP/BBS
 credentials, and lock it down with `chmod 600 .env`.
 
 ### 2. Generate configs & run offline validation
@@ -40,7 +41,7 @@ Generated files are written under `generated/`:
 ### Optional IVR Front Door (Spoken Menu)
 If you want a single extension callers can dial to pick any NWR channel by DTMF:
 1. In `nwr.yaml`, set `ivr_extension` to a free 4-digit extension (e.g. `"3570"`) and optionally customize `channel_labels` (e.g. `"162.425": "Middleville"`).
-2. Re-run `sudo -u nwr python3 /opt/nwr/generate-config.py`.
+2. Re-run `sudo python3 /opt/nwr/generate-config.py`.
 3. Generate the spoken 8 kHz Asterisk voice prompt on the NWR-Hub Pi:
    ```bash
    sudo -u nwr python3 /opt/nwr/feeder/build-ivr-prompt.py
