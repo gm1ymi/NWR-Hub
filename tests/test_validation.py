@@ -139,7 +139,11 @@ class TestConfigGenerator(unittest.TestCase):
         self.assertIn('mode = "multichannel";', airband)
         self.assertIn("centerfreq = 162.4875;", airband)
         self.assertIn("sample_rate = 2.56;", airband)
+        self.assertIn("tau = 750;", airband)
         self.assertIn("squelch_threshold = -120;", airband)
+        self.assertEqual(airband.count("bandwidth = 12000;"), 7)
+        self.assertEqual(airband.count("highpass = 100;"), 7)
+        self.assertEqual(airband.count("lowpass = 3000;"), 7)
         self.assertEqual(airband.count('modulation = "nfm";'), 7)
         self.assertEqual(airband.count('type = "udp_stream";'), 14)
         for port in list(range(16400, 16407)) + list(range(17400, 17407)):

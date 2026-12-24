@@ -59,6 +59,9 @@ channel_callsigns:
 # center_freq_mhz is offset 12.5 kHz off 162.475 so no NWR channel sits on the DC bin.
 # sample_rate_msps: 2.56 is RTLSDR-Airband's native power-of-two RTL-SDR rate.
 # squelch_threshold: -120 dBFS disables squelch for continuous 24/7 NWR broadcasts.
+# bandwidth: pre-demod I/Q channel filter in Hz (12000-14000 for ±5 kHz NOAA NBFM; 0 disables).
+# tau: FM de-emphasis time constant in microseconds (750 = North American VHF NBFM; 0 disables).
+# highpass / lowpass: post-demod audio filters in Hz (3000 preserves 2083.3 Hz SAME sidebands).
 sdr:
   device_index: 0
   center_freq_mhz: 162.4875
@@ -66,6 +69,10 @@ sdr:
   gain: 40.0
   ppm: 0
   squelch_threshold: -120
+  bandwidth: 12000
+  tau: 750
+  highpass: 100
+  lowpass: 3000
 
 # Internal localhost UDP audio bus (replaces raw POSIX FIFOs so capture,
 # Asterisk, and SAME decoding can restart independently without deadlocks).

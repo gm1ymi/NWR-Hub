@@ -175,10 +175,11 @@ Update these sections for your station (values below are examples — replace wi
      http_port: 8088
    ```
 
-5. **Tuning SDR Gain (`sdr.gain`):**
+5. **Tuning SDR Gain & NFM Filters (`sdr:`):**
    - The default `sdr.gain: 40.0` is near maximum on an R820T2/R828D RTL-SDR and can overload the 8-bit front end when strong local FM broadcast (`88–108 MHz`), VHF paging, or nearby NWR transmitters are present — raising the noise floor and making weaker NWR channels hissy or dropping SAME headers.
    - R820T2/R828D dongles support hardware gain steps all the way down to `0.0` dB (`0.0, 0.9, 1.4, 2.7, 3.7, 7.7, 8.7, 12.5, 14.4, 15.7, 16.6, 19.7, 20.7, 22.9, 25.4, 28.0, 29.7, 32.8, 33.8, 36.4, 37.2, 38.6, 40.2, 42.1, 43.4, 43.9, 44.5, 48.0, 49.6`); `rtl_airband` snaps to the nearest step.
    - If weaker channels sound static-y compared to a dedicated VHF receiver on the same antenna, step `sdr.gain` down (e.g., `32.8` → `28.0` → `22.9` → `19.7` → `16.6` → `12.5`), re-run `sudo python3 /opt/nwr/generate-config.py && sudo systemctl restart nwr-airband.service`, and listen for the lowest-noise setting. An inline **88–108 MHz FM Broadcast Block Filter** also dramatically improves weak-channel SNR.
+   - `generate-config.py` also configures `RTLSDR-Airband` NFM filtering from `sdr:` defaults tuned for North American NOAA Weather Radio: `bandwidth: 12000` (12 kHz pre-demod I/Q filter; try `14000` if loud peaks sound tight, or `0` to disable), `tau: 750` (750 µs VHF NBFM de-emphasis), `highpass: 100`, and `lowpass: 3000` (preserves 2083.3 Hz SAME AFSK sidebands while cutting high-frequency hiss).
 
 ---
 

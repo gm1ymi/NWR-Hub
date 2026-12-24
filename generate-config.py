@@ -157,6 +157,16 @@ def render_rtl_airband(cfg):
     gain = float(sdr.get("gain", 40.0))
     ppm = int(sdr.get("ppm", 0))
     squelch = int(sdr.get("squelch_threshold", -120))
+    tau = int(sdr.get("tau", 750))
+    bandwidth = int(sdr.get("bandwidth", 12000))
+    highpass = int(sdr.get("highpass", 100))
+    lowpass = int(sdr.get("lowpass", 3000))
+    if lowpass > 0 and lowpass < highpass:
+        print(
+            f"WARNING: sdr.lowpass ({lowpass}) < sdr.highpass ({highpass}); resetting lowpass to 3000.",
+            file=sys.stderr,
+        )
+        lowpass = 3000
 
     udp_host = str(audio.get("udp_host", "127.0.0.1"))
     moh_base = int(audio.get("moh_base_port", 16400))
@@ -176,6 +186,7 @@ def render_rtl_airband(cfg):
         f"    centerfreq = {center_mhz:.4f};",
         f"    gain = {gain:.1f};",
         f"    correction = {ppm};",
+        f"    tau = {tau};",
         "    channels: (",
     ]
 
@@ -183,11 +194,17 @@ def render_rtl_airband(cfg):
         moh_port = moh_base + idx
         same_port = same_base + idx
         comma = "," if idx < len(FREQS) - 1 else ""
-        lines += [
+        ch_lines = [
             "      {",
             f"        freq = {float(fr):.3f};",
             '        modulation = "nfm";',
             f"        squelch_threshold = {squelch};",
+        ]
+        if bandwidth > 0:
+            ch_lines.append(f"        bandwidth = {bandwidth};")
+        ch_lines += [
+            f"        highpass = {highpass};",
+            f"        lowpass = {lowpass};",
             "        outputs: (",
             "          {",
             '            type = "udp_stream";',
@@ -204,6 +221,7 @@ def render_rtl_airband(cfg):
             "        );",
             f"      }}{comma}",
         ]
+        lines += ch_lines
 
     lines += [
         "    );",
