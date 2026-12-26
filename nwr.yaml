@@ -41,6 +41,12 @@ extensions:
 # to generate the spoken voice menu at <data_dir>/sounds/nwr-ivr.wav.
 ivr_extension: ""
 
+# Call timing limits in generated Asterisk dialplans:
+#   call_timeout_sec: absolute call limit in seconds (900 = 15 mins; 0 disables)
+#   ring_wait_sec:    seconds of Ringing() before Answer() (6 = ~2 rings; 0 answers immediately)
+call_timeout_sec: 900
+ring_wait_sec: 6
+
 # Optional human-readable transmitter names spoken by the IVR prompt.
 channel_labels:
   "162.425": "Middleville"
