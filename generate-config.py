@@ -282,9 +282,9 @@ def _channel_display_name(cfg, fr):
 
 
 def _call_timing(cfg):
-    """Return (call_timeout_sec, ring_wait_sec) from nwr.yaml (defaults: 900s, 6s)."""
+    """Return (call_timeout_sec, ring_wait_sec) from nwr.yaml (defaults: 900s, 9s)."""
     timeout = int(cfg.get("call_timeout_sec", 900))
-    ring_wait = int(cfg.get("ring_wait_sec", 6))
+    ring_wait = int(cfg.get("ring_wait_sec", 9))
     return max(0, timeout), max(0, ring_wait)
 
 
@@ -319,6 +319,7 @@ def _render_ivr_block(cfg, office, exts, ivr, target_context, four_digit_only=Fa
     lines = [
         f"; Optional IVR front door — dial {ivr} locally or {full_ivr} on MeshPhone",
         f"exten => {primary},1,NoOp(NWR IVR front door)",
+        f"exten => {primary},n,NoOp(Caller ID=${{CALLERID(number)}})",
         *_timeout_line(primary, timeout_sec),
         f"exten => {primary},n,Set(CONNECTEDLINE(name,i)=NWR Menu)",
         f"exten => {primary},n,Set(CONNECTEDLINE(num,i)={primary})",
@@ -385,6 +386,7 @@ def render_nwr_hub_extensions(cfg, office, exts, ivr):
         disp = _channel_display_name(cfg, fr)
         lines += [
             f"exten => {ext},1,NoOp(NWR {fr} MHz via MeshPhone)",
+            f"exten => {ext},n,NoOp(Caller ID=${{CALLERID(number)}})",
             *_timeout_line(ext, timeout_sec),
             f"exten => {ext},n,Set(CONNECTEDLINE(name,i)={disp})",
             f"exten => {ext},n,Set(CONNECTEDLINE(num,i)={ext})",
@@ -415,6 +417,7 @@ def render_colocated_extensions(cfg, office, exts, ivr):
         disp = _channel_display_name(cfg, fr)
         lines += [
             f"exten => {full},1,NoOp(NWR {fr} MHz, colocated)",
+            f"exten => {full},n,NoOp(Caller ID=${{CALLERID(number)}})",
             *_timeout_line(full, timeout_sec),
             f"exten => {full},n,Set(CONNECTEDLINE(name,i)={disp})",
             f"exten => {full},n,Set(CONNECTEDLINE(num,i)={full})",

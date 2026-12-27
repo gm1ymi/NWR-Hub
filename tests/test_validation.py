@@ -162,14 +162,15 @@ class TestConfigGenerator(unittest.TestCase):
 
         with open(os.path.join(out_dir, "extensions_nwr_hub.conf"), encoding="utf-8") as f:
             ext_hub = f.read()
-        # 4-digit extensions only on NWR-Hub side, with 15-min timeout, Ringing(), Wait(6)
+        # 4-digit extensions only on NWR-Hub side, with Caller ID NoOp, 15-min timeout, Ringing(), Wait(9)
         self.assertIn("exten => 4902,1,NoOp(NWR 162.425 MHz via MeshPhone)", ext_hub)
+        self.assertIn("exten => 4902,n,NoOp(Caller ID=${CALLERID(number)})", ext_hub)
         self.assertIn("exten => 4902,n,Set(TIMEOUT(absolute)=900)      ; limit call to 15 mins", ext_hub)
         self.assertIn("exten => 4902,n,Set(CONNECTEDLINE(name,i)=WXM45 162.425)", ext_hub)
         self.assertIn("exten => 4902,n,Set(CONNECTEDLINE(num,i)=4902)", ext_hub)
         self.assertIn("exten => 4901,n,Set(CONNECTEDLINE(name,i)=NWR 162.400)", ext_hub)
         self.assertIn("exten => 4902,n,Ringing()", ext_hub)
-        self.assertIn("exten => 4902,n,Wait(6)", ext_hub)
+        self.assertIn("exten => 4902,n,Wait(9)", ext_hub)
         self.assertIn("exten => 4902,n,MusicOnHold(nwr-162.425)", ext_hub)
         self.assertNotIn("exten => 5554902", ext_hub)
         self.assertNotIn("exten => 5554900", ext_hub)
