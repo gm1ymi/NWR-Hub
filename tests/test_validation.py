@@ -757,6 +757,75 @@ class TestSameParserAndMailer(unittest.TestCase):
         finally:
             proc.close()
 
+    def test_per_frequency_alerts_and_legacy_db_migration(self):
+        # Create a legacy alerts.db with old UNIQUE(org, event, ...) constraint (without freq)
+        db_path = os.path.join(self.tmp, "legacy-dedup.db")
+        conn = sqlite3.connect(db_path)
+        conn.execute(
+            """CREATE TABLE alerts (
+                   id INTEGER PRIMARY KEY,
+                   received_utc TEXT,
+                   freq TEXT,
+                   org TEXT,
+                   event TEXT,
+                   areas TEXT,
+                   purge TEXT,
+                   issue_year INTEGER,
+                   issue_jday INTEGER,
+                   issue_hhmm TEXT,
+                   issue_utc TEXT,
+                   expires_utc TEXT,
+                   station TEXT,
+                   raw TEXT,
+                   notified INTEGER DEFAULT 0,
+                   expired_notified INTEGER DEFAULT 0,
+                   UNIQUE(org, event, areas, issue_year, issue_jday, issue_hhmm)
+               )"""
+        )
+        t0 = datetime(2026, 12, 29, 18, 1, tzinfo=timezone.utc)
+        conn.execute(
+            "INSERT INTO alerts VALUES (1,?,'162.425','WXR','RWT','036043','0015',"
+            "2026,363,'1800',?,?,'KALY/NWS','ZCZC-WXR-RWT-036043+0015-3631800-KALY/NWS-',1,0)",
+            (t0.isoformat(), t0.isoformat(), (t0 + timedelta(minutes=15)).isoformat()),
+        )
+        conn.commit()
+        conn.close()
+
+        # Default (dedup_across_frequencies=False): migrates table, preserves row 1,
+        # allows 162.450 to post the same SAME header, while still deduping repeat on 162.425.
+        proc = samed_mod.SameProcessor(
+            db_path=db_path,
+            counties=["036043"],
+            config_path=self.cfg_path,
+            test_mode=True,
+            min_votes=1,
+        )
+        try:
+            same_hdr = "EAS: ZCZC-WXR-RWT-036043+0015-3631800-KALY/NWS-"
+            self.assertEqual(proc.process_line(f"[162.425] {same_hdr}", now=t0), "duplicate")
+            self.assertEqual(proc.process_line(f"[162.450] {same_hdr}", now=t0), "notified")
+            self.assertEqual(proc.process_line(f"[162.450] {same_hdr}", now=t0), "duplicate")
+            count = proc.db.execute("SELECT COUNT(*) FROM alerts").fetchone()[0]
+            self.assertEqual(count, 2)
+        finally:
+            proc.close()
+
+        # Opt-in dedup_across_frequencies=True still suppresses a 3rd frequency
+        proc_dedup = samed_mod.SameProcessor(
+            db_path=db_path,
+            counties=["036043"],
+            config_path=self.cfg_path,
+            test_mode=True,
+            min_votes=1,
+            dedup_across_frequencies=True,
+        )
+        try:
+            self.assertEqual(
+                proc_dedup.process_line(f"[162.550] {same_hdr}", now=t0), "duplicate"
+            )
+        finally:
+            proc_dedup.close()
+
     def test_sample_file_end_to_end_cli(self):
         db_path = os.path.join(self.tmp, "cli.db")
         res = subprocess.run(

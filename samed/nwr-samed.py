@@ -262,19 +262,7 @@ def fips_matches(alert_area: str, configured_counties) -> bool:
     return False
 
 
-def init_db(path):
-    parent = os.path.dirname(os.path.abspath(path))
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    db = sqlite3.connect(path, timeout=5.0, check_same_thread=False)
-    try:
-        db.execute("PRAGMA journal_mode=WAL")
-    except sqlite3.OperationalError:
-        pass
-    # Note: alerts.notified == 1 means the alert matched the county/event filter.
-    # Actual per-channel delivery status is tracked in alert_deliveries.
-    db.execute(
-        """CREATE TABLE IF NOT EXISTS alerts (
+_ALERTS_TABLE_SQL = """CREATE TABLE IF NOT EXISTS alerts (
                id INTEGER PRIMARY KEY,
                received_utc TEXT,
                freq TEXT,
@@ -291,9 +279,49 @@ def init_db(path):
                raw TEXT,
                notified INTEGER DEFAULT 0,
                expired_notified INTEGER DEFAULT 0,
-               UNIQUE(org, event, areas, issue_year, issue_jday, issue_hhmm)
+               UNIQUE(freq, org, event, areas, issue_year, issue_jday, issue_hhmm)
            )"""
-    )
+
+_ALERTS_COLUMNS = (
+    "id, received_utc, freq, org, event, areas, purge, issue_year, "
+    "issue_jday, issue_hhmm, issue_utc, expires_utc, station, raw, "
+    "notified, expired_notified"
+)
+
+
+def init_db(path):
+    parent = os.path.dirname(os.path.abspath(path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    db = sqlite3.connect(path, timeout=5.0, check_same_thread=False)
+    try:
+        db.execute("PRAGMA journal_mode=WAL")
+    except sqlite3.OperationalError:
+        pass
+    # Note: alerts.notified == 1 means the alert matched the county/event filter.
+    # Actual per-channel delivery status is tracked in alert_deliveries.
+    db.execute(_ALERTS_TABLE_SQL)
+
+    # Auto-migrate legacy alerts table that deduplicated across frequencies
+    # (UNIQUE(org, event, ...) without freq) to per-frequency UNIQUE(freq, org, ...).
+    row = db.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='alerts'"
+    ).fetchone()
+    if row and row[0] and "UNIQUE(freq," not in row[0].replace(" ", ""):
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            db.execute(_ALERTS_TABLE_SQL.replace("CREATE TABLE IF NOT EXISTS alerts", "CREATE TABLE alerts_migrated"))
+            db.execute(
+                f"INSERT INTO alerts_migrated ({_ALERTS_COLUMNS}) "
+                f"SELECT {_ALERTS_COLUMNS} FROM alerts"
+            )
+            db.execute("DROP TABLE alerts")
+            db.execute("ALTER TABLE alerts_migrated RENAME TO alerts")
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+
     db.execute(
         """CREATE TABLE IF NOT EXISTS alert_deliveries (
                id INTEGER PRIMARY KEY,
@@ -340,6 +368,7 @@ class SameProcessor:
         vote_window_sec=15.0,
         expiry_grace_minutes=None,
         max_retries=5,
+        dedup_across_frequencies=None,
     ):
         self.cfg = cfg if cfg is not None else load_yaml_config(config_path)
         self.config_path = config_path
@@ -357,6 +386,11 @@ class SameProcessor:
         self.mailer_path = mailer_path
         self.bbs_path = bbs_path
         self.aam_path = aam_path
+
+        cfg_dedup = bool(self.cfg.get("dedup_across_frequencies", False))
+        self.dedup_across_frequencies = (
+            bool(dedup_across_frequencies) if dedup_across_frequencies is not None else cfg_dedup
+        )
 
         cfg_votes = self.cfg.get("same_min_votes", 1)
         self.min_votes = max(1, int(min_votes if min_votes is not None else cfg_votes))
@@ -663,6 +697,7 @@ class SameProcessor:
         if self.min_votes <= 1:
             return True
         vote_key = (
+            "" if self.dedup_across_frequencies else alert["freq"],
             alert["org"],
             alert["event"],
             tuple(alert["areas"]),
@@ -706,21 +741,37 @@ class SameProcessor:
 
         areas_str = ",".join(alert["areas"])
 
-        # Fast-path duplicate check before voting so 3rd copy of an already-stored alert
-        # is immediately recognized as a duplicate rather than creating a fresh vote entry.
+        # Fast-path duplicate check before voting so 2nd/3rd copies of an already-stored
+        # alert on the same frequency (or any frequency if dedup_across_frequencies=True)
+        # are immediately recognized as duplicates.
         with self.db_lock:
-            existing = self.db.execute(
-                "SELECT id FROM alerts WHERE org=? AND event=? AND areas=? "
-                "AND issue_year=? AND issue_jday=? AND issue_hhmm=?",
-                (
-                    alert["org"],
-                    alert["event"],
-                    areas_str,
-                    alert["issue_year"],
-                    alert["issue_jday"],
-                    alert["issue_hhmm"],
-                ),
-            ).fetchone()
+            if self.dedup_across_frequencies:
+                existing = self.db.execute(
+                    "SELECT id FROM alerts WHERE org=? AND event=? AND areas=? "
+                    "AND issue_year=? AND issue_jday=? AND issue_hhmm=?",
+                    (
+                        alert["org"],
+                        alert["event"],
+                        areas_str,
+                        alert["issue_year"],
+                        alert["issue_jday"],
+                        alert["issue_hhmm"],
+                    ),
+                ).fetchone()
+            else:
+                existing = self.db.execute(
+                    "SELECT id FROM alerts WHERE freq=? AND org=? AND event=? AND areas=? "
+                    "AND issue_year=? AND issue_jday=? AND issue_hhmm=?",
+                    (
+                        alert["freq"],
+                        alert["org"],
+                        alert["event"],
+                        areas_str,
+                        alert["issue_year"],
+                        alert["issue_jday"],
+                        alert["issue_hhmm"],
+                    ),
+                ).fetchone()
         if existing is not None:
             print(f"dup (2nd/3rd copy): {alert['raw']}", flush=True)
             return "duplicate"
